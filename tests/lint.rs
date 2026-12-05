@@ -58,9 +58,58 @@ fn core_does_not_parse_pkcs7_and_has_no_dependencies() {
 }
 
 #[test]
-#[ignore = "hostile.noio: not built (ROADMAP.md)"]
 fn core_has_no_io_and_no_unsafe() {
-    unimplemented!("hostile.noio");
+    // The core is `no_std` (the crate root says so) and uses none of these. Comment lines are skipped.
+    const FORBIDDEN: &[&str] = &[
+        "std::",
+        "extern crate std",
+        "unsafe",
+        "SystemTime",
+        "Instant",
+        "getrandom",
+        "rand::",
+        "File::",
+        "TcpStream",
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib = std::fs::read_to_string(root.join("src").join("lib.rs")).unwrap();
+    assert!(
+        lib.lines().any(|l| l.trim() == "#![no_std]"),
+        "src/lib.rs must be #![no_std]"
+    );
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(
+        manifest.contains("unsafe_code = \"forbid\""),
+        "the lint table must forbid unsafe"
+    );
+    let mut seen = 0;
+    for item in std::fs::read_dir(root.join("src")).unwrap() {
+        let path = item.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        seen += 1;
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut in_tests = false;
+        for (n, line) in text.lines().enumerate() {
+            // Unit tests inside the crate may use std (`#[cfg(test)]` modules sit at the file end).
+            if line.trim() == "#[cfg(test)]" {
+                in_tests = true;
+            }
+            if in_tests || line.trim_start().starts_with("//") {
+                continue;
+            }
+            for word in FORBIDDEN {
+                assert!(
+                    !contains_word(line, word),
+                    "{}:{}: `{word}` in the no-I/O core",
+                    path.display(),
+                    n + 1
+                );
+            }
+        }
+    }
+    assert!(seen > 0, "no sources were scanned");
 }
 
 /// True when `word` occurs in `line` not preceded by an identifier character, so `der::` does not
