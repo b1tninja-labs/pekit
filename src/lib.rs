@@ -13,10 +13,12 @@ pub mod cert;
 pub mod digest;
 pub mod error;
 pub mod header;
+pub mod image;
 pub mod limits;
 pub mod section;
 
 pub use error::{Error, Result};
+pub use image::Image;
 pub use limits::Limits;
 
 /// The name of this crate, as Cargo knows it.
