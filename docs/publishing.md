@@ -28,9 +28,9 @@ publishes each by `--manifest-path`.
 
 ## Path dependencies that must become version dependencies (not changed yet)
 
-- `pekit-cli/Cargo.toml`: `pekit = { path = ".." }` becomes `pekit = { version = "0.1.0", path = ".." }` (the `path` is
-  dropped from the packaged copy, the version is what crates.io resolves). `cargo package` in `pekit-cli` refuses today
-  with "dependency `pekit` does not specify a version"; that is the expected state until the owner publishes `pekit`.
+- `pekit-cli/Cargo.toml`: done, `pekit = { path = "..", version = "0.1.0" }` (the `path` is dropped from the packaged
+  copy, the version is what crates.io resolves). `cargo package` in `pekit-cli` cannot verify until `pekit` 0.1.0 is on
+  crates.io (it tries to resolve `pekit` from the registry); only `cargo package --list` can be checked until then.
 - `pekit-allocprobe/Cargo.toml`: `pekit = { path = ".." }` is a dev-dependency of a crate that is never published, so it
   stays as it is.
 - `pekit` itself has no dependency.
@@ -52,7 +52,7 @@ Checks made on those lists:
 - No `.efi`, `.exe`, `.dll`, `.vhdx`, capture or other binary ships; the only name containing `efi` is the test source
   `tests/efi.rs`. The tests build their images by hand, and the real-file tests are gated on `PEKIT_REAL_DIR` and read
   files outside the repository. No Microsoft file, `bootmgfw.efi` included, is in the repository or the package.
-- Excluded by `exclude` in the root `Cargo.toml`: `.github`, `.claude`, `AGENTS.md`, `PLAN.md`. `pekit-allocprobe` and
+- Both manifests use an `include` allow-list, so nothing new ships by accident; not shipped: `.github`, `.claude`, `AGENTS.md`, `PLAN.md`. `pekit-allocprobe` and
   `pekit-cli` are separate packages and never part of the root package.
 - No specification text: `docs/sources.md` is the one document that records what the PE format page and the Authenticode
   document say. It is written in the crate's own words with at most short quoted phrases (ROADMAP D5, invariant 6). That
