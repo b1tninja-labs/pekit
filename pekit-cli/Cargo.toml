@@ -10,7 +10,6 @@ readme = "README.md"
 keywords = ["pe", "authenticode", "uefi", "cli", "coff"]
 categories = ["command-line-utilities", "parser-implementations"]
 include = ["src/**", "tests/**", "README.md", "clippy.toml", "rustfmt.toml", "rust-toolchain.toml"]
-publish = false
 
 [[bin]]
 name = "pekit"
