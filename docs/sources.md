@@ -229,3 +229,15 @@ What the real files settled:
   `winresume.efi`, `SecConfig.efi`. `bootmgfw.efi`, `bootmgfw_EX.efi` and `SecureBootRecovery.efi` are subsystem 10.
 - **Not measured:** C4 (every table checked was last in the file), SHA-384 and SHA-512 digests, dual-signed files (nested
   signatures), page-hash signatures, and PE32 files signed with SHA-1 only on other machines.
+
+## A boot binary from a Windows Server 2025 ESP (2026-12-05)
+
+Source: the EFI system partition (GPT partition 0, FAT) of the Windows Server 2025 evaluation image, build 26100.1742,
+opened read-only through positioned reads (`vhdkit`, then `fatkit` over the partition window; nothing mounted or written).
+The extractor was a scratch program outside every repository; the extracted files were never copied into one.
+`EFI\Microsoft\Boot\bootmgfw.efi` and `EFI\BOOT\BOOTX64.EFI` are both 2,759,624 bytes and byte-identical. Both read as AMD64,
+subsystem EFI application (10), 6 sections, with a PKCS #7 certificate entry. The gated digest test (`PEKIT_REAL_DIR`) found
+the signed digest in the blob and reproduced it with a test-only SHA-256 under both trailing-data policies (checked 2,
+both policies 2, refused 0). Nothing here changed a row or a decision; it confirms `efi.real-image` and `digest.*` on the
+file a firmware loads first. Comparing the digests needed only a BER/DER walk to the `SpcIndirectDataContent` digest, which
+the test does with a few lines of its own; verifying the signature would need a PKCS #7 parser (`signeddata`, D3).
