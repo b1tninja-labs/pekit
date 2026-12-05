@@ -1,0 +1,96 @@
+# coffkit roadmap: the obligation matrix and the open owner decisions
+
+Written 2026-12-04 (M0). `coffkit` is a Rust library crate: a read-only, sans-I/O reader for PE/COFF images (`.efi`
+applications, Windows executables, drivers and DLLs). `PLAN.md` holds the scope and the ladder. Rows are
+`Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust projects; the row id leads the
+Obligation cell and the milestone closes it.
+
+Status:
+
+- `[ok]` the named tests exist and passed, and each was shown to fail when the behaviour it checks was broken once.
+- `[open]` not built; every named test is an `#[ignore]` stub under `tests/` (never deleted, filled in when the row is
+  built). **Every row is `[open]` at M0.** Nothing is parsed yet.
+
+Anchors cite the PE format page and the Authenticode PE document through the numbered facts of `docs/sources.md` (`P1`
+to `P24`, `A1` to `A12`, conflicts `C1` to `C5`). Neither document is in the local corpus; they were read from the web
+(`docs/sources.md`, "How the corpus was reached"). Three statements are unverified and shape rows: the width of
+`e_lfanew` and the `MZ` magic (P1), the certificate table's directory index (P13), and the conflicts C1 to C4.
+
+## Milestones
+
+| Milestone | Ends with | Rows |
+|---|---|---|
+| M0 | The PE format and Authenticode documents found and read; `docs/sources.md`, this matrix and the stubs written; no parser code | (this file) |
+| M1 | Headers and section table with hostile-input bounds | `dos.*`, `pe.*`, `coff.*`, `opt.*`, `sect.*`, `hostile.noio` |
+| M2 | Data directories and the certificate table; hostile suite | `dir.*`, `cert.*`, `hostile.alloc`, `hostile.truncate`, `hostile.cert-loop` |
+| M3 | The Authenticode image digest, checked against real signed binaries | `digest.*` |
+| M4 | An `.efi` application's subsystem and basic metadata | `efi.*` |
+
+M0 is done: both documents were read (the page through a sub-agent, the 2008 document in full). What it did not settle is
+C1 to C4, which only signed files and a Windows verdict can, and the UEFI specification, which is not in the corpus.
+
+## Obligations
+
+| Status | Obligation | Anchor | Test |
+|---|---|---|---|
+| [open] | `dos.lfanew`: the 4 bytes at 0x3c are the file offset of the PE signature (width 4 is an assumption, P1); the offset plus the 4-byte signature, the 20-byte file header and SizeOfOptionalHeader must lie inside the buffer; the `MZ` check is this crate's choice because the page never states the magic, and the row says so (M1) | PE format, MS-DOS Stub; `docs/sources.md` P1 | `header::dos_pointer_is_read_from_0x3c`; `header::pointer_past_the_buffer_is_refused`; `header::mz_check_is_a_recorded_crate_choice` |
+| [open] | `pe.signature`: the bytes `P E 0 0` at the offset from `dos.lfanew`; anything else is not a PE image (M1) | PE format, Signature (Image Only); P2 | `header::wrong_signature_is_refused` |
+| [open] | `coff.header`: the 20-byte COFF file header at the offsets of P3; Machine is kept as the raw u16 and named only for the values of P5; Characteristics keeps every bit, including unnamed ones (M1) | PE format, COFF File Header, Machine Types, Characteristics; P3, P5, P6 | `header::coff_fields_at_spec_offsets`; `header::machine_names_for_known_values_and_raw_for_unknown` |
+| [open] | `coff.sections-cap`: NumberOfSections above a named cap (default 96, the loader limit of P4; the cap is a crate choice and owner-tunable) is refused before the section table is touched (M1) | PE format, COFF File Header; P4 | `header::more_than_the_section_cap_is_refused` |
+| [open] | `opt.layout`: Magic 0x10b selects the PE32 layout and 0x20b the PE32+ layout, each with the standard and Windows-specific field offsets of P8 and P9 (BaseOfData only in PE32; 4-byte or 8-byte ImageBase, stack and heap fields); any other Magic, including 0x107 (ROM), is unsupported (M1) | PE format, Optional Header Standard and Windows-Specific Fields; P7, P8, P9 | `header::pe32_fields_at_spec_offsets`; `header::pe32plus_fields_at_spec_offsets`; `header::unknown_magic_is_unsupported` |
+| [open] | `opt.size`: SizeOfOptionalHeader must cover the fixed part (96 bytes PE32, 112 PE32+) and lie inside the buffer; NumberOfRvaAndSizes is clamped to the entries that fit in SizeOfOptionalHeader and never trusted beyond it (P10: the page states no maximum) (M1) | PE format, Optional Header (Image Only); P7, P10 | `header::optional_header_shorter_than_the_fixed_part_is_refused`; `header::directory_count_beyond_the_optional_header_is_clamped` |
+| [open] | `opt.alignment`: FileAlignment must be a power of two in 512 to 65,536 and SectionAlignment at least FileAlignment, else the image is refused because later arithmetic depends on them; softer rules (ImageBase multiple of 64 K, SizeOfImage multiple of SectionAlignment, SizeOfHeaders rounded to FileAlignment, reserved fields zero) are reported as violations, not errors (M1) | PE format, the Windows-specific fields; P10 | `header::file_alignment_out_of_range_is_refused`; `header::soft_violations_are_reported_not_fatal` |
+| [open] | `opt.subsystem`: Subsystem is kept as the raw u16 and named for the values of P11 (EFI application 10, EFI boot service driver 11, EFI runtime driver 12, EFI ROM 13 among them); values 4, 6 and 15 are kept raw (M1) | PE format, Windows Subsystem; P11 | `header::subsystem_names_from_the_page` |
+| [open] | `sect.table`: the section table starts after the optional header (start from SizeOfOptionalHeader) and holds NumberOfSections 40-byte headers with the field offsets of P15; Name is 8 bytes with no terminator; the table must lie inside the buffer (M1) | PE format, Section Table (Section Headers); P15 | `section::fields_at_spec_offsets`; `section::table_past_the_buffer_is_refused`; `section::eight_byte_name_has_no_terminator` |
+| [open] | `sect.raw-bounds`: PointerToRawData plus SizeOfRawData is computed without overflow and must lie inside the buffer for a section that is read or hashed; VirtualSize larger than SizeOfRawData is zero fill and reads no file bytes (M1) | PE format, Section Table, Section Data; P16 | `section::raw_range_past_the_buffer_is_refused`; `section::overflowing_raw_range_is_refused` |
+| [open] | `dir.table`: the data directories are 8-byte (VirtualAddress, Size) entries at 96 + 8 i (PE32) and 112 + 8 i (PE32+), sixteen named in the page's row order; the index of each is derived because the page does not number them (P13) (M2) | PE format, Optional Header Data Directories; P13 | `dirs::entries_at_96_and_112`; `dirs::absent_entries_beyond_the_count_read_as_none` |
+| [open] | `cert.locate`: directory entry 4 (derived, P13) gives the certificate table's FILE OFFSET (not an RVA, P14) and Size; Size 0 means no table; a table that does not lie inside the buffer is refused (M2) | PE format, Optional Header Data Directories, The Attribute Certificate Table; P13, P14, A10 | `cert::address_is_a_file_offset`; `cert::size_zero_is_no_table`; `cert::table_past_the_buffer_is_refused` |
+| [open] | `cert.walk`: entries are walked from the table start: each is dwLength (header and padding included, P21, C3), rounded up to 8, and the walk ends when the rounded lengths sum to the directory Size; an overshoot or a short sum is corrupt; dwLength below 8 is refused (it would not advance); counts and sums use u64 and the entry count is capped (M2) | PE format, The Attribute Certificate Table; P21, P22, C3 | `cert::two_entries_walk_to_the_directory_size`; `cert::sum_mismatch_is_corrupt`; `cert::length_below_eight_is_refused`; `cert::padding_rounds_to_eight` |
+| [open] | `cert.blob`: an entry yields wRevision, wCertificateType and bCertificate as a borrowed slice from offset 8 to dwLength, padding inside dwLength included; revision 0x0100 and 0x0200 and type 0x0002 are named (P20), other values kept raw; PKCS #7 is never parsed here (M2) | PE format, The Attribute Certificate Table; Authenticode PE, Extracting and Verifying PKCS #7; P19, P20, A2 | `cert::blob_is_the_bytes_after_the_eight_byte_header`; `cert::type_2_is_flagged_pkcs_signed_data`; `cert::unknown_type_and_revision_are_kept_raw` |
+| [open] | `cert.placement`: a certificate table that overlaps the headers or any section's raw data is refused; a table that is not the last thing in the file is accepted and its position reported (C4 is unverified) (M2) | PE format, The Attribute Certificate Table; P18, C4 | `cert::table_overlapping_the_headers_is_refused`; `cert::table_inside_a_section_is_refused`; `cert::table_before_trailing_data_is_accepted` |
+| [open] | `cert.no-pkcs7`: the library does not parse PKCS #7, SpcIndirectDataContent or any DER; `signeddata` and `pkix` own that; enforced by a grep test and the empty dependency list (M2) | PORTFOLIO.md 2026-11-16 entry; `docs/sources.md` "Already recorded elsewhere" | `lint::core_does_not_parse_pkcs7_and_has_no_dependencies` |
+| [open] | `digest.ranges`: the Authenticode image digest is a list of byte ranges of the buffer (A6 to A8), not a copy: header bytes before CheckSum, the bytes between CheckSum and the certificate directory entry, the bytes after that entry to SizeOfHeaders, then each section's raw data in file-offset order; the range list for a hand-built image is compared with a hand-computed one (M3) | Authenticode PE, Calculating the PE Image Hash steps 3 to 13; PE format Appendix A; A6, A7, P23 | `digest::ranges_for_a_minimal_image_by_hand` |
+| [open] | `digest.exclusions`: the CheckSum field (4 bytes), the certificate directory entry (8 bytes at 128 or 144) and the certificate table are excluded: changing the checksum, the entry or adding a certificate leaves the digest unchanged, and changing any other header byte changes it (M3) | Authenticode PE steps 3 to 7 and 14; PE format Appendix A exclusions 1 and 2; A6, A8, P23 | `digest::checksum_change_keeps_the_digest`; `digest::certificate_entry_and_table_change_keeps_the_digest`; `digest::any_other_header_byte_changes_the_digest` |
+| [open] | `digest.sections`: sections with SizeOfRawData zero are skipped; the rest are hashed sorted ascending by PointerToRawData whatever the table order; SUM_OF_BYTES_HASHED starts at SizeOfHeaders (M3) | Authenticode PE steps 8 to 13; A7 | `digest::sections_are_hashed_in_file_offset_order`; `digest::a_zero_raw_size_section_is_skipped` |
+| [open] | `digest.overlap`: two sections whose raw ranges overlap, or a raw range that overlaps the headers, make the digest refuse rather than hash a byte twice or skip one (this crate's choice, neither document states it) (M3) | A7; unverified | `digest::overlapping_raw_ranges_are_refused` |
+| [open] | `digest.trailing`: bytes after the last section: the 2008 document hashes them (A8) and the page's Appendix A says they are not hashed (P23); decision C1: the range list labels them and the policy is settled against real signed files in `digest.vector` before this row is closed. Until then the default is stated in the test and the owner is asked (M3) | A8, P23, C1; `docs/sources.md` C1 | `digest::trailing_data_follows_the_recorded_policy` |
+| [open] | `digest.stream`: the digest is driven by a caller-supplied function: the crate calls `update(&[u8])` over the ranges in order, in bounded chunks, and holds no hash algorithm and no dependency; no buffer is sized by a header field; the total length passed equals the sum of the ranges (M3) | PLAN.md; C5 | `digest::update_receives_the_ranges_in_order_in_bounded_chunks`; `digest::total_length_equals_the_range_sum` |
+| [open] | `digest.unsigned`: an image with no certificate table (directory Size 0) has a digest over everything not excluded; the CheckSum and entry exclusions still apply (M3) | Authenticode PE steps 3 to 14; A6, A8 | `digest::unsigned_image_digest_is_over_all_non_excluded_bytes` |
+| [open] | `digest.vector`: the digest of one or more real signed binaries equals the digest inside the signature, checked by an external reader (`pkgtrust`'s Python tool or `signeddata`) and never inside this crate; gated on `COFFKIT_REAL_DIR`, no binary is stored in the repository; settles C1, C2 and C4. No specification vector exists (not found) (M3) | `docs/sources.md` C1 to C4, "Not found" | `digest::real_signed_binaries_match_their_signed_digest` |
+| [open] | `efi.subsystem`: `is_efi()` is true for Subsystem 10, 11, 12 and 13 and false for the other named values (M4) | PE format, Windows Subsystem; P11 | `efi::subsystems_10_to_13_are_efi` |
+| [open] | `efi.machine`: machine names for the EFI-relevant values of P5 (I386, AMD64, ARM, ARMNT, ARM64, EBC, RISC-V, LoongArch); what UEFI requires of an application is not stated by this crate (the UEFI specification is not found in the corpus) (M4) | PE format, Machine Types; P5; UEFI not found | `efi::machine_names_for_efi_values` |
+| [open] | `efi.real-image`: an `.efi` application from a Windows boot manager (for example `bootmgfw.efi`) is read end to end and its subsystem, machine, sections and certificate table are plausible; gated on `COFFKIT_REAL_DIR`, no image stored (M4) | `docs/sources.md` P11 | `efi::a_real_efi_application_reads` |
+| [open] | `hostile.alloc`: no field sizes an allocation before it is checked against the buffer and a cap; crafted counts and lengths (0xFFFFFFFF, offsets that wrap) fail with an error, not an abort. A counting allocator needs `unsafe` and cannot live in this crate: the proof is a separate non-published probe crate, as in `vhdkit-allocprobe` (owner decision D6) (M2) | `docs/sources.md` "Hostile-input caps" | `hostile::crafted_counts_and_lengths_error_without_allocating` |
+| [open] | `hostile.truncate`: truncating a valid image at every structure boundary and flipping each byte of the headers, the section table and the certificate entry headers never panics, through open, certificate walk and digest (M2) | `docs/sources.md` "Hostile-input caps" | `hostile::truncation_and_bitflip_sweep_never_panics` |
+| [open] | `hostile.cert-loop`: a certificate table of zero-length, 7-byte and u32::MAX entries terminates with an error within the entry cap (M2) | P21, P22 | `hostile::degenerate_certificate_lengths_terminate` |
+| [open] | `hostile.noio`: the core has no `std::fs`, `std::net`, clock or randomness, and no `unsafe`; enforced by the lint table (`unsafe_code = "forbid"`) and a grep test (M1) | PLAN.md | `lint::core_has_no_io_and_no_unsafe` |
+
+Notes: all images in the tests are **derived** (hand-built from `docs/sources.md`), because neither document has a
+structure example or a test vector (`docs/sources.md`, "Not found"). Only `digest.vector` and `efi.real-image` touch real
+files, gated on `COFFKIT_REAL_DIR`, with nothing stored in the repository.
+
+## Owner decisions
+
+- **D1, the name.** `PLAN.md` records `coffkit` as free on crates.io, PyPI and npm and in `D:\code` on 2026-12-04;
+  trademarks were not checked. `publish = false` stays.
+- **D2, who consumes it.** The PE table walk and the image hash are `pkgtrust` R209 and R211 today (Python, R209 `[ok]`,
+  R211 open); the container is `signeddata`. Recommendation: `pkgtrust` keeps the inventory and the policy, calls
+  `coffkit` (as a child process or binding, a later question) for the byte work, and `coffkit` never parses PKCS #7.
+  Registration in `PORTFOLIO.md` and `projecthub` is the coordinator's step, not done here.
+- **D3, the SpcIndirectDataContent digest.** Recommendation: **not decoded here.** Comparing the computed digest with the
+  signed one needs DER parsing, which `signeddata` has (`sd.authenticode-container`). `coffkit` hands out the signature
+  blob and a digest over the ranges; the comparison is the caller's.
+- **D4, input type.** Recommendation: take a `ByteSource`-style trait (positioned exact reads, `len`) as `vhdkit` and
+  `diskkit` do, with a byte-slice implementation, so a PE inside a VHDX or a WIM is read without copying the whole file;
+  the digest streams through bounded chunks either way. The alternative is `&[u8]` only. Settled before M1 code starts,
+  with `diskkit`'s `ByteSource` decision (`diskkit/PLAN.md` owner decision 1).
+- **D5, licence text.** The Authenticode document forbids reproduction and derivative works without permission and grants
+  a patent licence only for signing tools and EFI firmware verification (A11). The crate states facts and offsets in its
+  own words and copies no text from either document. Whether that licence covers a general-purpose reader is for the owner.
+- **D6, caps.** Recommendation: named constants with generous defaults and a builder to lower them (sections 96, certificate
+  entries, certificate table bytes, directory count 16); the owner picks the defaults. The allocation proof
+  (`hostile.alloc`) is a separate non-published probe crate, as in `vhdkit-allocprobe`.
+- **D7, C1: trailing data in the hash.** Which of the two documents the crate follows (`digest.trailing`) is settled by
+  real signed files, not by the owner's preference; the owner is asked only if the files disagree with both.
+- **D8, scope.** Out: COFF object files, archives and import libraries (the page's object-only material), page hashes
+  (`SpcSerializedObject`), catalog files, the PE checksum computation, ordinary Authenticode verification. In: images.

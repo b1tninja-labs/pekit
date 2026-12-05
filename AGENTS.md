@@ -1,6 +1,13 @@
 # Instructions for coding agents
 
-`coffkit` is a Rust crate (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules.
+`coffkit` is a Rust crate (edition 2024, MSRV 1.85): a planned read-only, sans-I/O reader for PE/COFF images (`.efi`
+applications, Windows binaries). `PLAN.md` is the scope and ladder, `ROADMAP.md` the obligation matrix and the open
+owner decisions, `docs/sources.md` the specification spine and what is unverified. This file takes precedence over
+`D:\code\AGENTS.md` for work in this project. Read `docs/layout.md` before adding modules. The stack layout is in
+`../diskkit/PLAN.md`. The project is not registered in `PORTFOLIO.md` or `projecthub`; the coordinator does that.
+
+State: M0 is done (sources and matrix). **No parser code exists yet**; `src/lib.rs` has only `name()`. Every
+`ROADMAP.md` row is `[open]` and its tests are `#[ignore]` stubs.
 
 ## Commands
 
@@ -13,10 +20,37 @@ Run these from this directory; all four must pass before a change is done.
 
 ## Invariants
 
-- `unsafe` is forbidden by the lint table in `Cargo.toml`; do not relax it to make something compile.
-- Never run `cargo fmt` or `cargo clippy --fix` outside this directory.
+1. **No layout, field value, number or section from memory.** The two documents are **not** in the local corpus
+   (`openspecs`, `D:\reference`); they were read from the web (`docs/sources.md`, "How the corpus was reached"): the
+   Microsoft PE format page, <https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>, and the Authenticode PE
+   document, <https://download.microsoft.com/download/9/c/5/9c5b2167-8017-4bae-9fde-d599bac8184a/Authenticode_PE.docx>.
+   Cite the fact number (`P7`, `A8`, ...) in the same change as the row that uses it. Anything marked unverified there
+   (the `e_lfanew` width and `MZ` magic, the certificate directory index, conflicts C1 to C4) stays marked until a real
+   signed file or a read of the page settles it. The UEFI specification is **not found**: state nothing about what
+   firmware requires.
+2. **Sans-I/O, no dependencies.** No `std::fs`, `std::net`, clock or randomness, no `unsafe` (the manifest's lint table
+   forbids it), and no dependency without a stated licence reason. The digest function is caller-supplied; the crate names
+   no hash algorithm.
+3. **Extract, never verify.** The crate returns the `WIN_CERTIFICATE` blob and the ranges to hash. It never parses PKCS #7
+   or SpcIndirectDataContent: `signeddata`, `x509kit` and `pkix` own that, and the inventory and policy are `pkgtrust`
+   R209 to R215 (see `docs/sources.md`, "Already recorded elsewhere"). Do not duplicate them.
+4. **Check before allocating.** No count, length or offset from the file sizes an allocation or a loop before it is
+   checked against the buffer and a cap (`docs/sources.md`, "Hostile-input caps"). Arithmetic on file offsets is checked.
+5. **The matrix and the code agree.** `ROADMAP.md` rows are `Status | Obligation | Anchor | Test`; a row is `[ok]` only
+   when the tests it names exist and fail when the behaviour is broken once (break it, watch it fail, revert). Tests for
+   unbuilt rows are `#[ignore]` stubs under `tests/` whose reason names the row id; fill them in, never delete them.
+6. **No copied text.** The Authenticode document forbids reproduction and derivative works (`ROADMAP.md` D5): record facts
+   and offsets in your own words; quote at most a short phrase.
+7. **Read-only.** The reader never writes an image, recomputes a checksum into one, or strips a signature.
+
+## Rules
+
+- Never run a formatter, linter or cache cleaner from `D:\code`; never `cargo fmt` or `cargo clippy --fix` outside this
+  directory. Never `cargo clean` from `D:\code`.
 - Do not raise `rust-version` without updating `clippy.toml`, `docs/msrv.md` and CI together.
 - Do not add a dependency without saying why in the commit message.
-- Write scratch output outside the repository; `git add -A` will commit it.
+- Write scratch output outside the repository; `git add -A` will commit it. Real signed binaries used by gated tests
+  (`COFFKIT_REAL_DIR`) are never copied into the repository.
+- Do not delete a markdown heading; the pre-commit hook refuses it.
 - A test that cannot fail is not a test: break the code once, watch it fail, revert.
 - Commit messages carry no AI attribution trailer.
