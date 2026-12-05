@@ -1,9 +1,4 @@
-//! Read-only, sans-I/O PE/COFF reader: headers, sections, the certificate table and the Authenticode image digest, for .efi applications and Windows binaries
-//!
-//! The caller supplies the whole image as a byte slice. Every offset and length read from the
-//! file is checked against the slice and a cap in [`Limits`] before it sizes an allocation or a
-//! loop. Facts come from `docs/sources.md` (`P*` for the PE format page, `A*` for the
-//! Authenticode document).
+#![doc = include_str!("../README.md")]
 #![no_std]
 
 extern crate alloc;
