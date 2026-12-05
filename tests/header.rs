@@ -342,26 +342,61 @@ fn directory_count_beyond_the_optional_header_is_clamped() {
 
 #[test]
 fn file_alignment_out_of_range_is_refused() {
+    // Alignments that break P10 are reported as violations, not refused: real signed Windows drivers
+    // (FileAlignment = SectionAlignment = 0x80) must open. Zero alignments must not divide by zero.
     for fa in [0u32, 1, 256, 511, 513, 768, 0x2_0000, 0x1_0001] {
         let mut s = Spec::new(false);
         s.falign = fa;
         s.salign = 0x4_0000;
-        assert!(matches!(parse(&s.build()), Err(Error::Invalid(_))), "{fa}");
+        let h = parse(&s.build()).unwrap_or_else(|e| panic!("{fa}: {e}"));
+        assert!(
+            h.violations().contains(&Violation::FileAlignmentOutOfRange),
+            "{fa}"
+        );
     }
     for fa in [512u32, 1024, 65536] {
         let mut s = Spec::new(false);
         s.falign = fa;
         s.salign = 0x1_0000;
-        assert!(parse(&s.build()).is_ok(), "{fa}");
+        let h = parse(&s.build()).unwrap();
+        assert!(
+            !h.violations().contains(&Violation::FileAlignmentOutOfRange),
+            "{fa}"
+        );
     }
+    // FileAlignment equal to a power-of-two SectionAlignment below 512 is allowed (the P10 case).
+    let mut s = Spec::new(false);
+    s.falign = 0x80;
+    s.salign = 0x80;
+    assert!(
+        !parse(&s.build())
+            .unwrap()
+            .violations()
+            .contains(&Violation::FileAlignmentOutOfRange)
+    );
+    // Zero alignments: no panic.
+    let mut s = Spec::new(true);
+    s.falign = 0;
+    s.salign = 0;
+    assert!(parse(&s.build()).is_ok());
     // SectionAlignment below FileAlignment.
     let mut s = Spec::new(true);
     s.falign = 0x1000;
     s.salign = 0x800;
-    assert!(matches!(parse(&s.build()), Err(Error::Invalid(_))));
-    // Equal is allowed.
+    assert!(
+        parse(&s.build())
+            .unwrap()
+            .violations()
+            .contains(&Violation::SectionAlignmentBelowFileAlignment)
+    );
+    // Equal is fine.
     s.salign = 0x1000;
-    assert!(parse(&s.build()).is_ok());
+    assert!(
+        !parse(&s.build())
+            .unwrap()
+            .violations()
+            .contains(&Violation::SectionAlignmentBelowFileAlignment)
+    );
 }
 
 #[test]

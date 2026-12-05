@@ -315,6 +315,11 @@ fn unsigned_image_digest_is_over_all_non_excluded_bytes() {
 /// SHA-1 and SHA-256, written here for the gated real-file test only: the crate holds no hash
 /// algorithm. They are checked against `hashlib` in a one-off differential run (see
 /// `docs/sources.md`, "Real signed binaries"), and every real match below is itself strong evidence.
+#[allow(
+    clippy::unreadable_literal,
+    clippy::many_single_char_names,
+    clippy::needless_range_loop
+)]
 mod hashes {
     pub fn sha256(data: &[u8]) -> Vec<u8> {
         const K: [u32; 64] = [
@@ -484,6 +489,7 @@ fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, clippy::items_after_statements)] // one survey loop with its own counters
 fn real_signed_binaries_match_their_signed_digest() {
     // Gated: set PEKIT_REAL_DIR to a directory of PE files (for example C:\Windows\System32). Files
     // are read-only and never copied. Skipped when unset, so CI does not run it.
@@ -494,6 +500,7 @@ fn real_signed_binaries_match_their_signed_digest() {
     const SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
     const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
     let (mut checked, mut unsigned, mut other_alg, mut refused, mut no_pkcs7) = (0, 0, 0, 0, 0);
+    let mut not_pe = 0;
     let (mut both, mut hash_only, mut skip_only, mut neither) = (0, 0, 0, 0);
     let mut bad = Vec::new();
     let mut names_neither = Vec::new();
@@ -513,6 +520,11 @@ fn real_signed_binaries_match_their_signed_digest() {
         }
         let img = match Image::parse(&buf, &Limits::default()) {
             Ok(i) => i,
+            Err(Error::Invalid("PE signature missing at the DOS pointer")) => {
+                // Old 16-bit NE and similar files: not PE, correctly refused.
+                not_pe += 1;
+                continue;
+            }
             Err(e) => {
                 refused += 1;
                 bad.push(format!("{}: refused: {e}", path.display()));
@@ -527,7 +539,7 @@ fn real_signed_binaries_match_their_signed_digest() {
             .entries()
             .iter()
             .find(|e| e.is_pkcs_signed_data())
-            .map(|e| e.blob())
+            .map(pekit::cert::CertificateEntry::blob)
         else {
             no_pkcs7 += 1;
             continue;
@@ -571,7 +583,7 @@ fn real_signed_binaries_match_their_signed_digest() {
     }
     eprintln!(
         "checked {checked}: both policies {both}, only Hash {hash_only}, only Skip {skip_only}, neither {neither}; \
-         unsigned (no table) {unsigned}, no PKCS#7 entry {no_pkcs7}, other digest algorithm {other_alg}, refused {refused}"
+         unsigned (no table) {unsigned}, no PKCS#7 entry {no_pkcs7}, other digest algorithm {other_alg}, refused {refused}, not PE {not_pe}"
     );
     for n in names_hash_only.iter().take(10) {
         eprintln!("  only Hash (trailing data is hashed): {n}");
@@ -635,4 +647,26 @@ fn a_certificate_table_before_trailing_data_is_excluded_from_the_digest() {
     assert!(d.ends_with(expected_tail));
     // The 16 table bytes are gone: file minus checksum (4), entry (8) and table (16).
     assert_eq!(d.len(), buf.len() - 4 - 8 - 16);
+}
+
+#[test]
+fn bytes_between_the_headers_and_a_section_and_between_sections_are_hashed() {
+    // Measured on signed Windows files (msvbvm60.dll has 0xC00 bytes between SizeOfHeaders and its
+    // first section): every file byte except the checksum, the directory entry and the table is hashed.
+    let (s0, s1) = (sec(1, 0x20), sec(2, 0x20));
+    let buf = build(&[(0x300, 0x20, &s0), (0x400, 0x20, &s1)], &[], None);
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    let kinds: Vec<RangeKind> = img
+        .hash_ranges(Trailing::Hash)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.kind)
+        .collect();
+    assert!(kinds.contains(&RangeKind::Gap));
+    assert_eq!(kinds.iter().filter(|k| **k == RangeKind::Gap).count(), 2);
+    let d = digest(&buf, Trailing::Hash);
+    let mut expected = buf[..CHECKSUM].to_vec();
+    expected.extend_from_slice(&buf[CHECKSUM + 4..CERT_ENTRY]);
+    expected.extend_from_slice(&buf[CERT_ENTRY + 8..]);
+    assert_eq!(d, expected);
 }

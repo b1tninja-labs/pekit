@@ -44,6 +44,11 @@ const CHECKSUM_OFFSET_IN_OPTIONAL: u64 = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Violation {
+    /// FileAlignment is zero or not a power of two in 512 to 65,536, and is not equal to a
+    /// non-zero power-of-two SectionAlignment (P10; real signed drivers use 0x80 for both).
+    FileAlignmentOutOfRange,
+    /// SectionAlignment is below FileAlignment (P10).
+    SectionAlignmentBelowFileAlignment,
     /// ImageBase is not a multiple of 64 K (P10).
     ImageBaseNotMultipleOf64K,
     /// SizeOfImage is not a multiple of SectionAlignment (P10).
@@ -96,15 +101,16 @@ impl Headers {
     /// be a rule from memory. The `PE\0\0` signature at the pointer (P2) is the gate. This is a
     /// recorded crate choice (`dos.lfanew`).
     ///
-    /// Not enforced: P10's sub-rule that FileAlignment must equal SectionAlignment when that is
-    /// below the page size, because the page size is architecture dependent and not stated
-    /// numerically.
+    /// The alignment rules of P10 are reported as [`Violation`]s, not refused (`opt.alignment`);
+    /// the sub-rule about the page size is approximated by accepting FileAlignment equal to
+    /// SectionAlignment, since the page size is not stated numerically.
     ///
     /// # Errors
     /// [`Error::Truncated`] when a structure leaves the buffer; [`Error::Invalid`] for a wrong
     /// signature, a short optional header or bad alignments; [`Error::Unsupported`] for a Magic
     /// other than PE32 and PE32+; [`Error::Limit`] when NumberOfSections exceeds
     /// `limits.max_sections`.
+    #[allow(clippy::too_many_lines)] // one linear read of the fixed layouts of P3, P8, P9
     pub fn parse(buf: &[u8], limits: &Limits) -> Result<Self> {
         let lfanew = u64::from(bytes::u32_at(buf, LFANEW_OFFSET)?);
         let sig = bytes::slice(buf, lfanew, SIGNATURE_LEN)?;
@@ -155,24 +161,28 @@ impl Headers {
         let loader_flags = bytes::u32_at(region, flags_at)?;
         let number_of_rva_and_sizes = bytes::u32_at(region, count_at)?;
 
-        // P10: FileAlignment power of two in 512..=64 K; SectionAlignment >= FileAlignment.
-        if !(512..=65536).contains(&file_alignment) || !file_alignment.is_power_of_two() {
-            return Err(Error::Invalid(
-                "FileAlignment not a power of two in 512..=65536",
-            ));
+        // Alignment rules (P10) are reported, never fatal: nothing in this crate's arithmetic depends
+        // on them, and real signed Windows drivers break the 512 minimum with FileAlignment equal to
+        // SectionAlignment (0x80), the case P10 allows below the page size.
+        let mut violations = Vec::new();
+        let file_alignment_ok = (512..=65536).contains(&file_alignment)
+            && file_alignment.is_power_of_two()
+            || (file_alignment != 0
+                && file_alignment.is_power_of_two()
+                && file_alignment == section_alignment);
+        if !file_alignment_ok {
+            violations.push(Violation::FileAlignmentOutOfRange);
         }
         if section_alignment < file_alignment {
-            return Err(Error::Invalid("SectionAlignment below FileAlignment"));
+            violations.push(Violation::SectionAlignmentBelowFileAlignment);
         }
-
-        let mut violations = Vec::new();
         if image_base % 0x1_0000 != 0 {
             violations.push(Violation::ImageBaseNotMultipleOf64K);
         }
-        if size_of_image % section_alignment != 0 {
+        if section_alignment != 0 && size_of_image % section_alignment != 0 {
             violations.push(Violation::SizeOfImageNotMultipleOfSectionAlignment);
         }
-        if size_of_headers % file_alignment != 0 {
+        if file_alignment != 0 && size_of_headers % file_alignment != 0 {
             violations.push(Violation::SizeOfHeadersNotMultipleOfFileAlignment);
         }
         if win32_version != 0 {
@@ -283,7 +293,7 @@ impl Headers {
         self.section_alignment
     }
 
-    /// FileAlignment (P9); a power of two in 512 to 65,536.
+    /// FileAlignment (P9); as stored; see [`Violation::FileAlignmentOutOfRange`] for the rule.
     #[must_use]
     pub fn file_alignment(&self) -> u32 {
         self.file_alignment

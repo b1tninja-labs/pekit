@@ -54,7 +54,54 @@ fn machine_names_for_efi_values() {
 }
 
 #[test]
-#[ignore = "efi.real-image: not built (ROADMAP.md)"]
 fn a_real_efi_application_reads() {
-    unimplemented!("efi.real-image");
+    // Gated like `digest::real_signed_binaries_match_their_signed_digest`: PEKIT_REAL_DIR names a
+    // directory (for example C:\Windows\Boot\EFI); every `*.efi` in it is read, nothing is copied.
+    let Some(dir) = std::env::var_os("PEKIT_REAL_DIR") else {
+        eprintln!("PEKIT_REAL_DIR not set: skipped");
+        return;
+    };
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("efi"))
+        {
+            continue;
+        }
+        let buf = std::fs::read(&path).unwrap();
+        let img = pekit::Image::parse(&buf, &pekit::Limits::default())
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let h = img.headers();
+        // A `.efi` file name does not imply an EFI subsystem: Windows boot applications such as
+        // bootmgr.efi carry subsystem 16 (P11), measured on real files.
+        assert!(
+            h.is_efi() || h.subsystem() == 16,
+            "{}: subsystem {}",
+            path.display(),
+            h.subsystem()
+        );
+        assert_eq!(h.is_efi(), h.subsystem_name().unwrap().starts_with("EFI"));
+        assert!(
+            h.machine_name().is_some(),
+            "{}: machine {:#x}",
+            path.display(),
+            h.machine()
+        );
+        assert!(!img.sections().is_empty());
+        eprintln!(
+            "{}: {} {} sections {} signed {}",
+            path.file_name().unwrap().to_string_lossy(),
+            h.machine_name().unwrap(),
+            h.subsystem_name().unwrap(),
+            img.sections().len(),
+            img.certificates().is_some_and(|t| t
+                .entries()
+                .iter()
+                .any(pekit::cert::CertificateEntry::is_pkcs_signed_data)),
+        );
+        seen += 1;
+    }
+    assert!(seen > 0, "no .efi file in PEKIT_REAL_DIR");
 }

@@ -10,10 +10,11 @@
 //!   follows the 2008 document because it is the only source that states an algorithm.
 //! - C2: the header region is hashed up to `SizeOfHeaders` (A7 step 8). The page does not list it.
 //!
-//! A6 step 14 counts `SUM_OF_BYTES_HASHED` as a number of bytes and then uses it as a file offset.
-//! This crate uses the end offset of the last hashed section instead, which is the same number
-//! when the sections are contiguous after the headers and cannot hash a byte twice when they are
-//! not (choice C6 in `docs/sources.md`, unverified against Windows).
+//! C6 (settled by measurement): A6 step 14's `SUM_OF_BYTES_HASHED` arithmetic does not reproduce real
+//! signatures when the file has bytes between the headers and the first section or between sections.
+//! Every signed file checked reproduces its digest when all bytes are hashed except the `CheckSum`
+//! field, the certificate directory entry and the certificate table, so gaps are hashed
+//! ([`RangeKind::Gap`]) and trailing data follows [`Trailing`].
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -44,6 +45,9 @@ pub enum RangeKind {
     HeaderAfterCertificateEntry,
     /// The raw data of the section at this index of the section table (A7 steps 11 to 13).
     Section(usize),
+    /// Bytes between the headers (or the previous section) and the next section's raw data.
+    /// They are hashed: signed Windows files only reproduce their digests that way (C6).
+    Gap,
     /// Bytes after the last hashed section, excluding the certificate table (A8, C1).
     Trailing,
 }
@@ -121,6 +125,9 @@ impl Image<'_> {
         order.sort_by_key(|(_, s)| s.pointer_to_raw_data);
         for (index, s) in order {
             let r = s.checked_raw_range(self.bytes().len())?;
+            // Bytes between the end of the previous hashed region and this section are hashed
+            // (measured on signed Windows files, C6; the 2008 document does not say so).
+            push(&mut out, last_end, r.start, RangeKind::Gap);
             last_end = last_end.max(r.end);
             push(&mut out, r.start, r.end, RangeKind::Section(index));
         }
