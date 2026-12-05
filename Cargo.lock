@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "coffkit"
+name = "pekit"
 version = "0.1.0"

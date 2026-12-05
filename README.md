@@ -1,4 +1,4 @@
-# coffkit
+# pekit
 
 Read-only, sans-I/O PE/COFF reader: headers, sections, the certificate table and the Authenticode image digest, for .efi applications and Windows binaries
 
@@ -6,7 +6,7 @@ Status: scaffold. Nothing here is implemented beyond `name()`.
 
 ## Use
 
-    cargo add coffkit    # after the first publish; the name is not yet reserved
+    cargo add pekit    # after the first publish; the name is not yet reserved
     cargo run
 
 ## Develop

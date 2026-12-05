@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-`coffkit` is a Rust crate (edition 2024, MSRV 1.85): a planned read-only, sans-I/O reader for PE/COFF images (`.efi`
+`pekit` is a Rust crate (edition 2024, MSRV 1.85): a planned read-only, sans-I/O reader for PE/COFF images (`.efi`
 applications, Windows binaries). `PLAN.md` is the scope and ladder, `ROADMAP.md` the obligation matrix and the open
 owner decisions, `docs/sources.md` the specification spine and what is unverified. This file takes precedence over
 `D:\code\AGENTS.md` for work in this project. Read `docs/layout.md` before adding modules. The stack layout is in

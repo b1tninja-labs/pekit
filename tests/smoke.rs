@@ -2,5 +2,5 @@
 
 #[test]
 fn public_api_names_the_crate() {
-    assert_eq!(coffkit::name(), "coffkit");
+    assert_eq!(pekit::name(), "pekit");
 }

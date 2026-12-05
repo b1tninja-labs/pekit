@@ -1,4 +1,4 @@
-# coffkit plan
+# pekit plan
 
 Written 2026-12-04 at the owner's request. Nothing beyond the scaffold exists. The stack layout and layering rule are in
 `../diskkit/PLAN.md`.
@@ -14,7 +14,7 @@ from the Microsoft PE format document and the Authenticode specification before 
 
 ## Name (checked 2026-12-04)
 
-`coffkit` is free on crates.io, PyPI and npm and in `D:\code`. `pekit` is taken on PyPI. Trademarks not checked.
+`pekit` is free on crates.io, PyPI and npm and in `D:\code`. `pekit` is taken on PyPI. Trademarks not checked.
 `publish = false` stays.
 
 ## Ladder

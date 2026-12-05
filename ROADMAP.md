@@ -1,6 +1,6 @@
-# coffkit roadmap: the obligation matrix and the open owner decisions
+# pekit roadmap: the obligation matrix and the open owner decisions
 
-Written 2026-12-04 (M0). `coffkit` is a Rust library crate: a read-only, sans-I/O reader for PE/COFF images (`.efi`
+Written 2026-12-04 (M0). `pekit` is a Rust library crate: a read-only, sans-I/O reader for PE/COFF images (`.efi`
 applications, Windows executables, drivers and DLLs). `PLAN.md` holds the scope and the ladder. Rows are
 `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust projects; the row id leads the
 Obligation cell and the milestone closes it.
@@ -71,14 +71,14 @@ files, gated on `COFFKIT_REAL_DIR`, with nothing stored in the repository.
 
 ## Owner decisions
 
-- **D1, the name.** `PLAN.md` records `coffkit` as free on crates.io, PyPI and npm and in `D:\code` on 2026-12-04;
+- **D1, the name.** `PLAN.md` records `pekit` as free on crates.io, PyPI and npm and in `D:\code` on 2026-12-04;
   trademarks were not checked. `publish = false` stays.
 - **D2, who consumes it.** The PE table walk and the image hash are `pkgtrust` R209 and R211 today (Python, R209 `[ok]`,
   R211 open); the container is `signeddata`. Recommendation: `pkgtrust` keeps the inventory and the policy, calls
-  `coffkit` (as a child process or binding, a later question) for the byte work, and `coffkit` never parses PKCS #7.
+  `pekit` (as a child process or binding, a later question) for the byte work, and `pekit` never parses PKCS #7.
   Registration in `PORTFOLIO.md` and `projecthub` is the coordinator's step, not done here.
 - **D3, the SpcIndirectDataContent digest.** Recommendation: **not decoded here.** Comparing the computed digest with the
-  signed one needs DER parsing, which `signeddata` has (`sd.authenticode-container`). `coffkit` hands out the signature
+  signed one needs DER parsing, which `signeddata` has (`sd.authenticode-container`). `pekit` hands out the signature
   blob and a digest over the ranges; the comparison is the caller's.
 - **D4, input type.** Recommendation: take a `ByteSource`-style trait (positioned exact reads, `len`) as `vhdkit` and
   `diskkit` do, with a byte-slice implementation, so a PE inside a VHDX or a WIM is read without copying the whole file;
