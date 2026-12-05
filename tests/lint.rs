@@ -46,7 +46,7 @@ fn core_does_not_parse_pkcs7_and_has_no_dependencies() {
             }
             for word in FORBIDDEN_IDENTIFIERS {
                 assert!(
-                    !line.contains(word),
+                    !contains_word(line, word),
                     "{}:{}: `{word}` in code; PKCS #7 and DER belong to signeddata and pkix",
                     path.display(),
                     n + 1
@@ -61,4 +61,15 @@ fn core_does_not_parse_pkcs7_and_has_no_dependencies() {
 #[ignore = "hostile.noio: not built (ROADMAP.md)"]
 fn core_has_no_io_and_no_unsafe() {
     unimplemented!("hostile.noio");
+}
+
+/// True when `word` occurs in `line` not preceded by an identifier character, so `der::` does not
+/// match `header::`.
+fn contains_word(line: &str, word: &str) -> bool {
+    line.match_indices(word).any(|(at, _)| {
+        line[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    })
 }

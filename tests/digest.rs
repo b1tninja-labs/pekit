@@ -317,3 +317,42 @@ fn unsigned_image_digest_is_over_all_non_excluded_bytes() {
 fn real_signed_binaries_match_their_signed_digest() {
     unimplemented!("digest.vector");
 }
+
+#[test]
+fn a_certificate_table_inside_a_section_or_the_headers_is_refused_by_image_parse() {
+    // A well-formed table that sits inside a section's raw data: the walk succeeds, the
+    // placement rule (cert.placement) refuses it.
+    let mut data = sec(1, 8);
+    data.extend_from_slice(&cert16());
+    data.extend_from_slice(&sec(1, 8));
+    let mut buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
+    buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x208u32.to_le_bytes());
+    assert!(matches!(
+        Image::parse(&buf, &Limits::default()),
+        Err(Error::Invalid(_))
+    ));
+    // The same table moved into the headers.
+    let mut buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
+    buf[0x1F0..0x200].copy_from_slice(&cert16());
+    buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x1F0u32.to_le_bytes());
+    assert!(matches!(
+        Image::parse(&buf, &Limits::default()),
+        Err(Error::Invalid(_))
+    ));
+    // Control: the table at the end of the file parses.
+    let buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
+    assert!(Image::parse(&buf, &Limits::default()).is_ok());
+}
+
+#[test]
+fn a_certificate_table_before_trailing_data_is_excluded_from_the_digest() {
+    // C4 is unverified: a table that is not last is accepted, and only its own bytes leave the digest.
+    let s0 = sec(1, 0x20);
+    let mut buf = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
+    buf.extend_from_slice(b"AFTER-THE-TABLE!");
+    let d = digest(&buf, Trailing::Hash);
+    let expected_tail = b"AFTER-THE-TABLE!";
+    assert!(d.ends_with(expected_tail));
+    // The 16 table bytes are gone: file minus checksum (4), entry (8) and table (16).
+    assert_eq!(d.len(), buf.len() - 4 - 8 - 16);
+}
