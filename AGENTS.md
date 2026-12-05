@@ -9,7 +9,7 @@ owner decisions, `docs/sources.md` the specification spine and what is unverifie
 State: M0 to M4 are built (see `ROADMAP.md`, "State"): the library reads headers, the section table, the data
 directories and the certificate table (`Image`), and streams the Authenticode digest input as labelled ranges
 (`Image::digest_update`), measured against 2,208 signed Windows files (`docs/sources.md`, "Real signed binaries").
-Open: `hostile.alloc` (needs the separate counting-allocator probe crate). Gated real-file tests run with
+`hostile.alloc` is proved by `pekit-allocprobe/` (separate crate; run `cargo test` there). Gated real-file tests run with
 `PEKIT_REAL_DIR=<dir>` (for example `C:\Windows\System32`) and are skipped otherwise.
 
 ## Commands

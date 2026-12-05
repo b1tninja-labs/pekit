@@ -60,17 +60,16 @@ C1 to C4, which only signed files and a Windows verdict can, and the UEFI specif
 | [ok] | `efi.subsystem`: `is_efi()` is true for Subsystem 10, 11, 12 and 13 and false for the other named values (M4) | PE format, Windows Subsystem; P11 | `efi::subsystems_10_to_13_are_efi` |
 | [ok] | `efi.machine`: machine names for the EFI-relevant values of P5 (I386, AMD64, ARM, ARMNT, ARM64, EBC, RISC-V, LoongArch); what UEFI requires of an application is not stated by this crate (the UEFI specification is not found in the corpus) (M4) | PE format, Machine Types; P5; UEFI not found | `efi::machine_names_for_efi_values` |
 | [ok] | `efi.real-image`: the `.efi` files of a Windows install are read end to end (gated, `PEKIT_REAL_DIR`): `bootmgfw.efi`, `bootmgfw_EX.efi` and `SecureBootRecovery.efi` are AMD64 subsystem 10 (EFI application); `bootmgr.efi`, `memtest.efi`, `winload.efi`, `winresume.efi` and `SecConfig.efi` are subsystem 16 (Windows boot application), so a `.efi` name does not imply an EFI subsystem; all are signed with a PKCS #7 entry (M4) | PE format, Windows Subsystem; P11 | `efi::a_real_efi_application_reads` |
-| [open] | `hostile.alloc`: no field sizes an allocation before it is checked against the buffer and a cap; crafted counts and lengths (0xFFFFFFFF, offsets that wrap) fail with an error, not an abort. A counting allocator needs `unsafe` and cannot live in this crate: the proof is a separate non-published probe crate, as in `vhdkit-allocprobe` (owner decision D6) (M2) | `docs/sources.md` "Hostile-input caps" | `hostile::crafted_counts_and_lengths_error_without_allocating` |
+| [ok] | `hostile.alloc`: no field sizes an allocation before it is checked against the buffer and a cap; crafted counts and lengths (0xFFFFFFFF, offsets that wrap) fail with an error, not an abort. A counting allocator needs `unsafe` and cannot live in this crate: the proof is a separate non-published probe crate, as in `vhdkit-allocprobe` (owner decision D6) (M2) | `docs/sources.md` "Hostile-input caps" | `pekit-allocprobe/tests/probe.rs::crafted_counts_and_lengths_error_without_allocating` (16 crafted images, none allocates over 1 MiB; broken once: a certificate-table capacity scaled by 100,000 failed it, reverted) |
 | [ok] | `hostile.truncate`: truncating a valid image at every structure boundary and flipping each byte of the headers, the section table and the certificate entry headers never panics, through open, certificate walk and digest (M2) | `docs/sources.md` "Hostile-input caps" | `hostile::truncation_and_bitflip_sweep_never_panics` |
 | [ok] | `hostile.cert-loop`: a certificate table of zero-length, 7-byte and u32::MAX entries terminates with an error within the entry cap (M2) | P21, P22 | `hostile::degenerate_certificate_lengths_terminate` |
 | [ok] | `hostile.noio`: the core has no `std::fs`, `std::net`, clock or randomness, and no `unsafe`; enforced by the lint table (`unsafe_code = "forbid"`) and a grep test (M1) | PLAN.md | `lint::core_has_no_io_and_no_unsafe` |
 
-State (2026-12-04): M1 to M4 are built; 30 of 31 rows are `[ok]`, each of whose tests was seen to fail with the behaviour broken
+State (2026-12-05): M1 to M4 are built; all 31 rows are `[ok]`, each of whose tests was seen to fail with the behaviour broken
 once. The digest and the header rules were then measured on 2,208 signed Windows files (`docs/sources.md`, "Real signed
-binaries"), which changed two decisions (alignment rules became violations; bytes between sections are hashed). One row
-stays `[open]`: `hostile.alloc` (needs the separate counting-allocator probe crate, which needs `unsafe` and is an owner
-decision, D6). `Image` and the digest are in `src/image.rs` and `src/digest.rs`; the up-front table-size check in
-`SectionTable::parse` is unobservable without that probe.
+binaries"), which changed two decisions (alignment rules became violations; bytes between sections are hashed). The last row, `hostile.alloc`, is proved by the separate non-published crate `pekit-allocprobe/` (the one `unsafe` impl, a
+counting allocator, lives there; the D6 caps defaults remain the owner's to pick). `Image` and the digest are in `src/image.rs` and
+`src/digest.rs`.
 
 Notes: all images in the tests are **derived** (hand-built from `docs/sources.md`), because neither document has a
 structure example or a test vector (`docs/sources.md`, "Not found"). Only `digest.vector` and `efi.real-image` touch real
