@@ -312,10 +312,290 @@ fn unsigned_image_digest_is_over_all_non_excluded_bytes() {
     assert_eq!(d, expected);
 }
 
+/// SHA-1 and SHA-256, written here for the gated real-file test only: the crate holds no hash
+/// algorithm. They are checked against `hashlib` in a one-off differential run (see
+/// `docs/sources.md`, "Real signed binaries"), and every real match below is itself strong evidence.
+mod hashes {
+    pub fn sha256(data: &[u8]) -> Vec<u8> {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        for block in padded(data, true).chunks(64) {
+            let mut w = [0u32; 64];
+            for i in 0..16 {
+                w[i] = u32::from_be_bytes(block[4 * i..4 * i + 4].try_into().unwrap());
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+            let mut v = h;
+            for i in 0..64 {
+                let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+                let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+                let t1 = v[7]
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[i])
+                    .wrapping_add(w[i]);
+                let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+                let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+                let t2 = s0.wrapping_add(maj);
+                v = [
+                    t1.wrapping_add(t2),
+                    v[0],
+                    v[1],
+                    v[2],
+                    v[3].wrapping_add(t1),
+                    v[4],
+                    v[5],
+                    v[6],
+                ];
+            }
+            for i in 0..8 {
+                h[i] = h[i].wrapping_add(v[i]);
+            }
+        }
+        h.iter().flat_map(|x| x.to_be_bytes()).collect()
+    }
+
+    pub fn sha1(data: &[u8]) -> Vec<u8> {
+        let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+        for block in padded(data, true).chunks(64) {
+            let mut w = [0u32; 80];
+            for i in 0..16 {
+                w[i] = u32::from_be_bytes(block[4 * i..4 * i + 4].try_into().unwrap());
+            }
+            for i in 16..80 {
+                w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+            }
+            let [mut a, mut b, mut c, mut d, mut e] = h;
+            for (i, wi) in w.iter().enumerate() {
+                let (f, k) = match i {
+                    0..=19 => ((b & c) | (!b & d), 0x5A827999),
+                    20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                    40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                    _ => (b ^ c ^ d, 0xCA62C1D6),
+                };
+                let t = a
+                    .rotate_left(5)
+                    .wrapping_add(f)
+                    .wrapping_add(e)
+                    .wrapping_add(k)
+                    .wrapping_add(*wi);
+                e = d;
+                d = c;
+                c = b.rotate_left(30);
+                b = a;
+                a = t;
+            }
+            for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+                *x = x.wrapping_add(y);
+            }
+        }
+        h.iter().flat_map(|x| x.to_be_bytes()).collect()
+    }
+
+    fn padded(data: &[u8], big_endian_length: bool) -> Vec<u8> {
+        let mut m = data.to_vec();
+        m.push(0x80);
+        while m.len() % 64 != 56 {
+            m.push(0);
+        }
+        let bits = (data.len() as u64) * 8;
+        m.extend_from_slice(&if big_endian_length {
+            bits.to_be_bytes()
+        } else {
+            bits.to_le_bytes()
+        });
+        m
+    }
+}
+
+/// A minimal BER reader for the test: (tag, content, total length), indefinite lengths included.
+fn tlv(buf: &[u8]) -> Option<(u8, &[u8], usize)> {
+    let tag = *buf.first()?;
+    let l0 = *buf.get(1)?;
+    if l0 == 0x80 {
+        // Indefinite: children up to a 00 00 end marker.
+        let mut at = 2;
+        while buf.get(at..at + 2)? != [0, 0] {
+            at += tlv(&buf[at..])?.2;
+        }
+        return Some((tag, &buf[2..at], at + 2));
+    }
+    let (len, hdr) = if l0 < 0x80 {
+        (usize::from(l0), 2)
+    } else {
+        let n = usize::from(l0 & 0x7f);
+        let mut len = 0usize;
+        for b in buf.get(2..2 + n)? {
+            len = len.checked_mul(256)? + usize::from(*b);
+        }
+        (len, 2 + n)
+    };
+    let end = hdr.checked_add(len)?;
+    Some((tag, buf.get(hdr..end)?, end))
+}
+
+fn children(content: &[u8]) -> Vec<(u8, &[u8])> {
+    let mut v = Vec::new();
+    let mut at = 0;
+    while at < content.len() {
+        let Some((t, c, n)) = tlv(&content[at..]) else {
+            break;
+        };
+        v.push((t, c));
+        at += n;
+    }
+    v
+}
+
+/// (digest algorithm OID bytes, digest) from an Authenticode `SignedData` blob: the
+/// `SpcIndirectDataContent` digest (A3, A5). Test-only; the crate never does this.
+fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let (_, ci, _) = tlv(blob)?; // ContentInfo
+    let sd_wrapper = children(ci).get(1)?.1; // [0] EXPLICIT
+    let (_, sd, _) = tlv(sd_wrapper)?; // SignedData
+    let content_info = children(sd).get(2)?.1; // encapContentInfo
+    let content_wrapper = children(content_info).get(1)?.1; // [0] EXPLICIT
+    let (_, spc, _) = tlv(content_wrapper)?; // SpcIndirectDataContent
+    let digest_info = children(spc).get(1)?.1;
+    let kids = children(digest_info);
+    let alg = children(kids.first()?.1);
+    Some((alg.first()?.1.to_vec(), kids.get(1)?.1.to_vec()))
+}
+
 #[test]
-#[ignore = "digest.vector: not built (ROADMAP.md)"]
 fn real_signed_binaries_match_their_signed_digest() {
-    unimplemented!("digest.vector");
+    // Gated: set PEKIT_REAL_DIR to a directory of PE files (for example C:\Windows\System32). Files
+    // are read-only and never copied. Skipped when unset, so CI does not run it.
+    let Some(dir) = std::env::var_os("PEKIT_REAL_DIR") else {
+        eprintln!("PEKIT_REAL_DIR not set: skipped");
+        return;
+    };
+    const SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
+    const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+    let (mut checked, mut unsigned, mut other_alg, mut refused, mut no_pkcs7) = (0, 0, 0, 0, 0);
+    let (mut both, mut hash_only, mut skip_only, mut neither) = (0, 0, 0, 0);
+    let mut bad = Vec::new();
+    let mut names_neither = Vec::new();
+    let mut names_hash_only = Vec::new();
+    let mut seen_names = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() > 64 << 20 {
+            continue;
+        }
+        let Ok(buf) = std::fs::read(&path) else {
+            continue;
+        };
+        if buf.get(..2) != Some(b"MZ") {
+            continue;
+        }
+        let img = match Image::parse(&buf, &Limits::default()) {
+            Ok(i) => i,
+            Err(e) => {
+                refused += 1;
+                bad.push(format!("{}: refused: {e}", path.display()));
+                continue;
+            }
+        };
+        let Some(table) = img.certificates() else {
+            unsigned += 1;
+            continue;
+        };
+        let Some(blob) = table
+            .entries()
+            .iter()
+            .find(|e| e.is_pkcs_signed_data())
+            .map(|e| e.blob())
+        else {
+            no_pkcs7 += 1;
+            continue;
+        };
+        let Some((alg, signed)) = signed_digest(blob) else {
+            bad.push(format!(
+                "{}: could not read the signed digest",
+                path.display()
+            ));
+            continue;
+        };
+        let hash: fn(&[u8]) -> Vec<u8> = if alg == SHA256 {
+            hashes::sha256
+        } else if alg == SHA1 {
+            hashes::sha1
+        } else {
+            other_alg += 1;
+            continue;
+        };
+        checked += 1;
+        seen_names.push(path.file_name().unwrap().to_string_lossy().to_lowercase());
+        let mut agree = [false; 2];
+        for (i, policy) in [Trailing::Hash, Trailing::Skip].into_iter().enumerate() {
+            let mut all = Vec::new();
+            img.digest_update(policy, |b| all.extend_from_slice(b))
+                .unwrap();
+            agree[i] = hash(&all) == signed;
+        }
+        match agree {
+            [true, true] => both += 1,
+            [true, false] => {
+                hash_only += 1;
+                names_hash_only.push(path.display().to_string());
+            }
+            [false, true] => skip_only += 1,
+            [false, false] => {
+                neither += 1;
+                names_neither.push(path.display().to_string());
+            }
+        }
+    }
+    eprintln!(
+        "checked {checked}: both policies {both}, only Hash {hash_only}, only Skip {skip_only}, neither {neither}; \
+         unsigned (no table) {unsigned}, no PKCS#7 entry {no_pkcs7}, other digest algorithm {other_alg}, refused {refused}"
+    );
+    for n in names_hash_only.iter().take(10) {
+        eprintln!("  only Hash (trailing data is hashed): {n}");
+    }
+    if let Some(want) = std::env::var_os("PEKIT_REAL_EXPECT") {
+        let want = want.to_string_lossy().to_lowercase();
+        assert!(
+            seen_names.contains(&want),
+            "{want} was not among the checked signed files"
+        );
+        eprintln!("  confirmed checked: {want}");
+    }
+    for n in names_neither.iter().take(10) {
+        eprintln!("  neither: {n}");
+    }
+    for b in bad.iter().take(10) {
+        eprintln!("  {b}");
+    }
+    assert!(checked > 0, "no signed file was checked");
+    assert_eq!(
+        neither, 0,
+        "a signed digest that no policy reproduces is a bug"
+    );
+    assert_eq!(refused, 0, "a real file was refused");
 }
 
 #[test]
