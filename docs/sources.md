@@ -165,3 +165,27 @@ The documents state few limits; the rest are this crate's, each named in `ROADMA
 | Certificate table | 8-byte entries, walk until the sums match (P21, P22) | `dwLength` below 8 is an error (it would loop); rounding done in `u64`; entry count and total length capped; a sum that overshoots Size is corrupt; the table must lie inside the buffer and outside the headers and section raw data |
 | Digest | none | Streamed in bounded chunks to the caller's digest function; no buffer sized by a header field; the total hashed length is bounded by the buffer length |
 | Strings (section names) | 8 bytes, no terminator (P15) | Fixed array; no allocation |
+
+## Build notes (2026-12-04)
+
+What the code reads, and the choices made where the documents are silent or conflict. Every image in the tests is
+**derived** from P1 to P22 and A6 to A8; none is from a real file.
+
+- Reader shape: `Image::parse` (headers, section table, certificate table, cross-checks), `Image::hash_ranges` and
+  `Image::digest_update` (the digest as labelled ranges, streamed in chunks of at most `Limits::digest_chunk`).
+- P1: `e_lfanew` is read as 4 bytes; `MZ` is **not** required (the page never states the magic). Unverified.
+- P10: the sub-rule "if SectionAlignment is below the page size, FileAlignment must equal it" is not enforced (the page
+  size is not given as a number in the sources). FileAlignment must be a power of two in 512 to 65,536 and SectionAlignment
+  at least FileAlignment; the other P10 rules are reported as violations, not errors.
+- Sections with SizeOfRawData zero are skipped by the digest and read no file bytes; their pointer is not checked.
+- C6 (new, unverified): A8 step 14 counts SUM_OF_BYTES_HASHED as a byte count and uses it as a file offset. The crate
+  uses the end offset of the last hashed section (or SizeOfHeaders when there is none). They are equal when the sections
+  are contiguous after the headers; they differ when there are gaps, where the literal reading would hash bytes twice.
+- C1 default: trailing bytes are hashed (the 2008 document), excluding only the certificate table; `Trailing::Skip`
+  follows the page's Appendix A. Settled only by real signed files (`digest.vector`).
+- C2: the header region is hashed up to SizeOfHeaders, minus the CheckSum field and the certificate directory entry.
+- C3: dwLength is taken to include the 8-byte header and the padding (the page); the blob handed out includes the padding.
+- C4: a certificate table that is not last in the file is accepted; the digest excludes only the table's own bytes.
+- Caps (this crate's, owner D6): 96 sections; 4,096 certificate entries; 64 MiB certificate table; 64 KiB digest chunks.
+- Overlap rule (this crate's, neither document states it): a non-empty section raw range that overlaps the headers or
+  another section, or a certificate table that overlaps the headers or a section's raw data, makes `Image::parse` fail.

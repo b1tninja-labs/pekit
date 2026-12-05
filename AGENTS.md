@@ -6,8 +6,10 @@ owner decisions, `docs/sources.md` the specification spine and what is unverifie
 `D:\code\AGENTS.md` for work in this project. Read `docs/layout.md` before adding modules. The stack layout is in
 `../diskkit/PLAN.md`. The project is not registered in `PORTFOLIO.md` or `projecthub`; the coordinator does that.
 
-State: M0 is done (sources and matrix). **No parser code exists yet**; `src/lib.rs` has only `name()`. Every
-`ROADMAP.md` row is `[open]` and its tests are `#[ignore]` stubs.
+State: M0 to M3 are built (see `ROADMAP.md`, "State"). The library reads headers, the section table, the data
+directories and the certificate table (`Image`), and streams the Authenticode digest input as labelled ranges
+(`Image::digest_update`). Open: `dos.lfanew` (P1), `digest.trailing` (C1), `digest.vector` and `efi.real-image` (need
+real signed files), `hostile.alloc` (needs the separate counting-allocator probe crate).
 
 ## Commands
 

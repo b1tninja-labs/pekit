@@ -2,7 +2,7 @@
 //!
 //! Procedure: `docs/sources.md` A6 to A8 (the 2008 Authenticode document, steps 3 to 14) and P23
 //! (the PE page's Appendix A). The crate holds no hash algorithm: [`Image::digest_update`] calls a
-//! closure with the bytes in order, in chunks of at most [`Limits::digest_chunk`].
+//! closure with the bytes in order, in chunks of at most [`crate::Limits::digest_chunk`].
 //!
 //! Two points are **unverified** and shape the code:
 //! - C1: the 2008 document hashes data between the last section and the certificate table, the
