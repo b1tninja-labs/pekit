@@ -1,151 +1,153 @@
-//! `pekit <file>`: print a PE file's headers, sections, certificate table and Authenticode SHA-256 as JSON.
+//! `pekit`: inspect a PE file and compare its Authenticode digest, read-only.
 //!
-//! The library is sans-I/O; this binary does the I/O (it reads the whole file) and supplies SHA-256 (`sha256.rs`,
-//! dependency-free). It extracts and hashes; it never verifies the signature (pekit's invariant 3).
+//! The library is sans-I/O; this binary does the I/O (it reads the whole file, up to [`MAX_FILE`] bytes) and supplies
+//! the hash functions (`sha256.rs`, `sha1.rs`, no dependency). It extracts and hashes; it never verifies a signature.
 
+#![allow(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    clippy::format_push_string,
+    clippy::struct_field_names,
+    clippy::useless_format,
+    clippy::format_collect
+)]
+
+mod ber;
+mod inspect;
+mod json;
+mod sha1;
 mod sha256;
+mod verify;
 
-use std::fmt::Write;
+use std::io::Read;
 use std::process::ExitCode;
 
 use pekit::digest::Trailing;
 use pekit::{Image, Limits};
 
-fn esc(s: &str) -> String {
-    let mut o = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            c if (c as u32) < 0x20 => write!(o, "\\u{:04x}", c as u32).unwrap(),
-            c => o.push(c),
+/// The largest file this tool reads into memory.
+const MAX_FILE: u64 = 512 << 20;
+
+const USAGE: &str = "pekit - inspect a PE file and compare its Authenticode digest (read-only)
+
+usage:
+  pekit inspect [--json] <file>
+  pekit digest  [--json] [--trailing hash|skip] <file>
+  pekit --help | --version
+
+inspect  headers, machine, subsystem, sections, data directories and the certificate table.
+digest   computes the Authenticode image digest (SHA-256, or SHA-1 when the signature names it) and compares it with
+         the digest recorded in each PKCS #7 entry. It does NOT verify the signature, the signer or the chain.
+         Exit codes: 0 match, 3 mismatch, 4 nothing to compare, 1 error, 2 usage.
+--json   machine-readable output. --trailing chooses how bytes after the last section are treated (default hash).
+";
+
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let len = f.metadata().map_err(|e| format!("{path}: {e}"))?.len();
+    if len > MAX_FILE {
+        return Err(format!(
+            "{path}: {len} bytes is over the {MAX_FILE}-byte limit"
+        ));
+    }
+    let mut buf = Vec::new();
+    f.take(MAX_FILE + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("{path}: {e}"))?;
+    if buf.len() as u64 > MAX_FILE {
+        return Err(format!("{path}: over the {MAX_FILE}-byte limit"));
+    }
+    Ok(buf)
+}
+
+struct Args {
+    cmd: String,
+    json: bool,
+    trailing: Trailing,
+    file: String,
+}
+
+fn parse_args(a: &[String]) -> Result<Args, String> {
+    let cmd = a.first().ok_or("missing command")?.clone();
+    if cmd != "inspect" && cmd != "digest" {
+        return Err(format!("unknown command {cmd:?}"));
+    }
+    let (mut json, mut trailing, mut file) = (false, Trailing::Hash, None);
+    let mut it = a[1..].iter();
+    while let Some(x) = it.next() {
+        match x.as_str() {
+            "--json" => json = true,
+            "--trailing" if cmd == "digest" => {
+                trailing = match it.next().map(String::as_str) {
+                    Some("hash") => Trailing::Hash,
+                    Some("skip") => Trailing::Skip,
+                    _ => return Err("--trailing takes hash or skip".into()),
+                };
+            }
+            s if s.starts_with("--") => return Err(format!("unknown option {s}")),
+            s => {
+                if file.replace(s.to_string()).is_some() {
+                    return Err("more than one file".into());
+                }
+            }
         }
     }
-    o.push('"');
-    o
-}
-
-fn opt(s: Option<&str>) -> String {
-    s.map_or_else(|| "null".into(), esc)
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().fold(String::new(), |mut s, x| {
-        write!(s, "{x:02x}").unwrap();
-        s
+    Ok(Args {
+        cmd,
+        json,
+        trailing,
+        file: file.ok_or("missing file")?,
     })
 }
 
-fn describe(buf: &[u8]) -> Result<String, String> {
-    let img = Image::parse(buf, &Limits::default()).map_err(|e| format!("{e:?}"))?;
-    let h = img.headers();
-    let mut o = String::from("{\n");
-    writeln!(
-        o,
-        "  \"machine\": {}, \"machine_name\": {},",
-        h.machine(),
-        opt(h.machine_name())
-    )
-    .unwrap();
-    writeln!(
-        o,
-        "  \"pe32_plus\": {}, \"image_base\": {},",
-        h.is_pe32_plus(),
-        h.image_base()
-    )
-    .unwrap();
-    writeln!(
-        o,
-        "  \"subsystem\": {}, \"subsystem_name\": {}, \"is_efi\": {},",
-        h.subsystem(),
-        opt(h.subsystem_name()),
-        h.is_efi()
-    )
-    .unwrap();
-    writeln!(
-        o,
-        "  \"characteristics\": {}, \"dll_characteristics\": {},",
-        h.characteristics(),
-        h.dll_characteristics()
-    )
-    .unwrap();
-    writeln!(
-        o,
-        "  \"section_alignment\": {}, \"file_alignment\": {}, \"size_of_image\": {}, \"size_of_headers\": {}, \"checksum\": {},",
-        h.section_alignment(), h.file_alignment(), h.size_of_image(), h.size_of_headers(), h.checksum()
-    )
-    .unwrap();
-    let v: Vec<String> = h
-        .violations()
-        .iter()
-        .map(|x| esc(&format!("{x:?}")))
-        .collect();
-    writeln!(o, "  \"violations\": [{}],", v.join(", ")).unwrap();
-    o.push_str("  \"sections\": [\n");
-    let secs: Vec<String> = img
-        .sections()
-        .sections()
-        .iter()
-        .map(|s| {
-            format!(
-                "    {{\"name\": {}, \"virtual_size\": {}, \"virtual_address\": {}, \"size_of_raw_data\": {}, \"pointer_to_raw_data\": {}, \"characteristics\": {}}}",
-                esc(&String::from_utf8_lossy(s.name_bytes())),
-                s.virtual_size, s.virtual_address, s.size_of_raw_data, s.pointer_to_raw_data, s.characteristics
-            )
-        })
-        .collect();
-    o.push_str(&secs.join(",\n"));
-    o.push_str("\n  ],\n");
-    let certs: Vec<String> = img.certificates().map_or_else(Vec::new, |t| {
-        t.entries()
-            .iter()
-            .map(|e| {
-                format!(
-                    "    {{\"offset\": {}, \"length\": {}, \"revision\": {}, \"type\": {}, \"pkcs_signed_data\": {}, \"blob_bytes\": {}}}",
-                    e.entry_offset(), e.length(), e.revision(), e.certificate_type(), e.is_pkcs_signed_data(), e.blob().len()
-                )
-            })
-            .collect()
-    });
-    writeln!(
-        o,
-        "  \"certificates\": [{}{}],",
-        if certs.is_empty() { "" } else { "\n" },
-        certs.join(",\n")
-    )
-    .unwrap();
-    let mut sha = sha256::Sha256::new();
-    let digest = match img.digest_update(Trailing::Hash, |c| sha.update(c)) {
-        Ok(n) => format!(
-            "{{\"algorithm\": \"sha256\", \"trailing\": \"hash\", \"bytes\": {n}, \"value\": \"{}\"}}",
-            hex(&sha.finish())
-        ),
-        Err(e) => format!("{{\"error\": {}}}", esc(&format!("{e:?}"))),
+fn run(args: &Args) -> Result<(String, u8), String> {
+    let buf = read_file(&args.file)?;
+    let img = Image::parse(&buf, &Limits::default())
+        .map_err(|e| format!("{}: not a readable PE image ({e:?})", args.file))?;
+    if args.cmd == "inspect" {
+        let out = if args.json {
+            inspect::json(&img, buf.len()).render()
+        } else {
+            inspect::text(&img, buf.len())
+        };
+        return Ok((out, 0));
+    }
+    let r = verify::run(&img, args.trailing).map_err(|e| format!("{}: {e}", args.file))?;
+    let out = if args.json {
+        verify::json(&r).render()
+    } else {
+        verify::text(&r)
     };
-    writeln!(o, "  \"authenticode_digest\": {digest}").unwrap();
-    o.push('}');
-    Ok(o)
+    Ok((out, r.exit_code()))
 }
 
 fn main() -> ExitCode {
-    let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: pekit <file.exe|file.efi>");
-        return ExitCode::from(2);
-    };
-    let buf = match std::fs::read(&path) {
-        Ok(b) => b,
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    match a.first().map(String::as_str) {
+        Some("--help" | "-h" | "help") => {
+            print!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Some("--version") => {
+            println!("pekit {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+    let args = match parse_args(&a) {
+        Ok(x) => x,
         Err(e) => {
-            eprintln!("pekit: {path}: {e}");
-            return ExitCode::from(1);
+            eprintln!("pekit: {e}\n\n{USAGE}");
+            return ExitCode::from(2);
         }
     };
-    match describe(&buf) {
-        Ok(j) => {
-            println!("{j}");
-            ExitCode::SUCCESS
+    match run(&args) {
+        Ok((out, code)) => {
+            print!("{out}");
+            ExitCode::from(code)
         }
         Err(e) => {
-            eprintln!("pekit: {path}: {e}");
+            eprintln!("pekit: {e}");
             ExitCode::from(1)
         }
     }

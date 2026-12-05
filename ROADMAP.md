@@ -75,6 +75,22 @@ Notes: all images in the tests are **derived** (hand-built from `docs/sources.md
 structure example or a test vector (`docs/sources.md`, "Not found"). Only `digest.vector` and `efi.real-image` touch real
 files (and `dos.lfanew`'s width was confirmed on them), gated on `PEKIT_REAL_DIR`, with nothing stored in the repository.
 
+## The `pekit` command (plan and status, 2026-12-05)
+
+A separate std-only crate, `pekit-cli/` (the library stays `no_std`; no third-party dependency of any kind, arguments
+hand-rolled). Read-only; files over 512 MiB are refused; output size is bounded by the library caps (96 sections, 16
+directories, 4,096 certificate entries); a blob is searched by a BER reader capped at depth 8 and 64 children.
+
+| Status | What | Test |
+|---|---|---|
+| [ok] | `pekit inspect [--json] <file>`: headers, machine, subsystem, sections, data directories, certificate table and blob extents, as text or JSON | `pekit-cli/tests/cli.rs` |
+| [ok] | `pekit digest [--json] [--trailing hash or skip] <file>`: computes the Authenticode digest (SHA-256, or SHA-1 when the blob names it) and compares it with the digest in each PKCS #7 entry; exit 0 match, 3 mismatch, 4 nothing to compare; the output states that the signature is **not** verified | `cli::the_comparison_matches_then_mismatches_when_the_image_changes` (broken once: comparison forced to match, the test failed, reverted) |
+| [ok] | hostile input: truncated or garbage files, unknown options and missing files exit non-zero without a panic; deep BER nesting is refused | `cli::hostile_and_missing_input_is_an_error_not_a_panic`, `ber::tests::hostile_inputs_never_panic` |
+| [ok] | std-only SHA-256 and SHA-1, original code in the CLI crate | unit tests against the FIPS 180 vectors (empty, "abc", the 448-bit message, one million "a" for SHA-256). The vectors are the published ones, recalled from memory and confirmed by the implementation matching them; they were not read from the `primarysource` corpus |
+| [ok] | measured on real files: `bootmgfw.efi` from a Server 2025 ESP (MATCH), a byte-flipped copy (MISMATCH, exit 3), `crypt32.dll` from `System32` and `SysWOW64` (PE32, MATCH) | manual run, 2026-12-05 |
+| [open] | SHA-384 and SHA-512 (unverified, `docs/sources.md`), counter-signatures and the signing time, a directory survey, a streaming reader for files over 512 MiB | none |
+| [owner] | PKCS #7 signature verification is out of scope (D3, D9): it needs `signeddata` and `x509kit` | |
+
 ## Owner decisions
 
 - **D1, the name.** `PLAN.md` records `pekit` as free on crates.io, PyPI and npm and in `D:\code` on 2026-12-04;

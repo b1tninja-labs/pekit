@@ -1,0 +1,153 @@
+//! End-to-end tests of the `pekit` binary on hand-built images (none is a capture): the comparison matches when the
+//! blob carries the computed digest, mismatches when the image changes, and hostile input fails with an error, not a panic.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+const E_LFANEW: usize = 0x40;
+const OPT: usize = E_LFANEW + 24;
+
+fn put32(v: &mut [u8], at: usize, x: u32) {
+    v[at..at + 4].copy_from_slice(&x.to_le_bytes());
+}
+
+fn tlv(tag: u8, c: &[u8]) -> Vec<u8> {
+    let mut v = vec![tag, u8::try_from(c.len()).unwrap()];
+    v.extend_from_slice(c);
+    v
+}
+
+/// A `ContentInfo` shaped like Authenticode's, carrying `digest` as the SHA-256 of `SpcIndirectDataContent`.
+fn blob(digest: &[u8; 32]) -> Vec<u8> {
+    let oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+    let alg = tlv(0x30, &[tlv(0x06, &oid), tlv(0x05, &[])].concat());
+    let digest_info = tlv(0x30, &[alg, tlv(0x04, digest)].concat());
+    let spc = tlv(0x30, &[tlv(0x30, &[]), digest_info].concat());
+    let encap = tlv(0x30, &[tlv(0x06, &[1]), tlv(0xa0, &spc)].concat());
+    let sd = tlv(0x30, &[tlv(0x02, &[1]), tlv(0x31, &[]), encap].concat());
+    tlv(0x30, &[tlv(0x06, &[1]), tlv(0xa0, &sd)].concat())
+}
+
+/// A small PE32+ with one section and, when `digest` is given, a certificate table holding `blob(digest)`.
+fn image(digest: Option<&[u8; 32]>, text_byte: u8) -> Vec<u8> {
+    let mut v = vec![0u8; 0x200];
+    v[0..2].copy_from_slice(b"MZ");
+    put32(&mut v, 0x3c, 0x40);
+    v[E_LFANEW..E_LFANEW + 4].copy_from_slice(b"PE\0\0");
+    v[E_LFANEW + 4..E_LFANEW + 6].copy_from_slice(&0x8664u16.to_le_bytes());
+    v[E_LFANEW + 6..E_LFANEW + 8].copy_from_slice(&1u16.to_le_bytes());
+    v[E_LFANEW + 20..E_LFANEW + 22].copy_from_slice(&240u16.to_le_bytes());
+    v[OPT..OPT + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+    put32(&mut v, OPT + 32, 0x1000);
+    put32(&mut v, OPT + 36, 0x200);
+    put32(&mut v, OPT + 56, 0x2000);
+    put32(&mut v, OPT + 60, 0x200);
+    v[OPT + 68..OPT + 70].copy_from_slice(&10u16.to_le_bytes());
+    put32(&mut v, OPT + 108, 16);
+    let sec = OPT + 240;
+    v[sec..sec + 5].copy_from_slice(b".text");
+    put32(&mut v, sec + 16, 0x20);
+    put32(&mut v, sec + 20, 0x200);
+    v.extend_from_slice(&[text_byte; 0x20]);
+    if let Some(d) = digest {
+        let mut b = blob(d);
+        while (b.len() + 8) % 8 != 0 {
+            b.push(0);
+        }
+        let at = u32::try_from(v.len()).unwrap();
+        let total = u32::try_from(b.len() + 8).unwrap();
+        put32(&mut v, OPT + 144, at);
+        put32(&mut v, OPT + 148, total);
+        v.extend_from_slice(&total.to_le_bytes());
+        v.extend_from_slice(&[0, 2, 2, 0]);
+        v.extend_from_slice(&b);
+    }
+    v
+}
+
+fn run(args: &[&str]) -> (i32, String, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_pekit"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+fn file(name: &str, bytes: &[u8]) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("pekit-cli-test-{}-{name}", std::process::id()));
+    std::fs::write(&p, bytes).unwrap();
+    p
+}
+
+#[test]
+fn the_comparison_matches_then_mismatches_when_the_image_changes() {
+    // Learn the computed digest from an image that carries a placeholder, then embed it.
+    let probe = file("probe.efi", &image(Some(&[0; 32]), 0x90));
+    let (code, out, _) = run(&["digest", probe.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    let hex = out
+        .lines()
+        .next()
+        .unwrap()
+        .strip_prefix("computed sha256 ")
+        .unwrap()
+        .to_string();
+    let mut d = [0u8; 32];
+    for (i, b) in d.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+    }
+    let good = file("good.efi", &image(Some(&d), 0x90));
+    let (code, out, _) = run(&["digest", "--json", good.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("\"outcome\": \"match\"") && out.contains("\"signature_verified\": false"),
+        "{out}"
+    );
+    assert!(out.contains("NOT verified"));
+    let changed = file("changed.efi", &image(Some(&d), 0x91));
+    let (code, out, _) = run(&["digest", changed.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("MISMATCH"));
+    for p in [probe, good, changed] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+#[test]
+fn an_unsigned_image_has_nothing_to_compare() {
+    let p = file("unsigned.efi", &image(None, 0x90));
+    let (code, out, _) = run(&["digest", p.to_str().unwrap()]);
+    assert_eq!(code, 4, "{out}");
+    let (code, out, _) = run(&["inspect", "--json", p.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("\"subsystem_name\": \"EFI_APPLICATION\"")
+            && out.contains("\"certificate_table\": null"),
+        "{out}"
+    );
+    let _ = std::fs::remove_file(p);
+}
+
+#[test]
+fn hostile_and_missing_input_is_an_error_not_a_panic() {
+    let good = image(Some(&[0; 32]), 0x90);
+    for n in [0, 1, 2, 0x3f, 0x40, 0x100, 0x1ff, 0x230, good.len() - 1] {
+        let p = file("trunc.bin", &good[..n]);
+        let (code, _, err) = run(&["inspect", p.to_str().unwrap()]);
+        assert!(code == 0 || code == 1, "len {n}: code {code} {err}");
+        assert!(!err.contains("panicked"), "len {n}: {err}");
+        let (code, _, err) = run(&["digest", p.to_str().unwrap()]);
+        assert!(code <= 4 && code != 2, "len {n}: code {code} {err}");
+        assert!(!err.contains("panicked"), "len {n}: {err}");
+        let _ = std::fs::remove_file(p);
+    }
+    assert_eq!(run(&["inspect", "/no/such/file"]).0, 1);
+    assert_eq!(run(&["inspect"]).0, 2);
+    assert_eq!(run(&["frobnicate", "x"]).0, 2);
+    assert_eq!(run(&["digest", "--trailing", "maybe", "x"]).0, 2);
+    assert_eq!(run(&["--help"]).0, 0);
+}

@@ -36,13 +36,31 @@ fn describe(bytes: &[u8], mut hash_update: impl FnMut(&[u8])) -> pekit::Result<S
 assert!(describe(b"MZ not a pe file", |_| {}).is_err());
 ```
 
-The `pekit-cli` crate in this repository is a small program built on that: `pekit-cli/` holds the `pekit` binary, which
-reads a file and prints headers, sections, certificate table and a SHA-256 Authenticode digest as JSON (its SHA-256 is a
-60-line implementation in the binary, checked against the published vectors, so it has no dependency).
+## The `pekit` command
+
+`pekit-cli/` is a separate, std-only crate (no third-party dependency, hand-rolled arguments) that builds the `pekit`
+binary on top of this library. It is read-only and caps the file it reads at 512 MiB.
+
+```text
+pekit inspect [--json] <file>
+pekit digest  [--json] [--trailing hash|skip] <file>
+```
+
+- `inspect` prints the format (PE32 or PE32+), machine, subsystem, sections, data directories and the certificate table
+  (offset, size, each entry and its signature blob extent), as text or JSON.
+- `digest` computes the Authenticode image digest and compares it with the digest recorded in each PKCS #7 entry. Exit
+  code 0 is a match, 3 a mismatch, 4 nothing to compare, 1 an error, 2 a usage error.
+
+**`digest` is a digest comparison only.** It does not verify the PKCS #7 signature, the signer or the certificate chain,
+and its output says so every time (`"signature_verified": false`). A match means the file's bytes are the ones the
+signature blob names, not that anyone trustworthy signed it.
+
+The hash functions are original, dependency-free code in the CLI crate (SHA-256, and SHA-1 because older signatures name
+it), tested against the published FIPS 180 vectors. The library names no algorithm.
 
 ```text
 cd pekit-cli
-cargo run -- C:\path\to\bootmgfw.efi
+cargo run -- digest C:\path\to\bootmgfw.efi
 ```
 
 ## Develop

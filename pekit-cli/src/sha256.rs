@@ -182,6 +182,24 @@ mod tests {
     }
 
     #[test]
+    fn two_block_and_million_a_vectors() {
+        let mut s = Sha256::new();
+        s.update(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+        assert_eq!(
+            hex(s.finish()),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        let mut s = Sha256::new();
+        for _ in 0..10_000 {
+            s.update(&[b'a'; 100]);
+        }
+        assert_eq!(
+            hex(s.finish()),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
     fn published_vectors() {
         assert_eq!(
             hex(Sha256::new().finish()),

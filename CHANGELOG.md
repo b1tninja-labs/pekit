@@ -8,6 +8,5 @@
 - The Authenticode image digest as labelled byte ranges (`Image::digest_update`, `Image::hash_ranges`); the digest function
   is the caller's. Reproduces the signed digest of 2,208 signed Windows files and a Server 2025 boot manager.
 - Subsystem and machine names for `.efi` applications.
-- Companion crates in the repository, not published: `pekit-allocprobe` (counting-allocator proof) and `pekit-cli` (JSON
-  dump).
+- Companion crates in the repository, not published: `pekit-allocprobe` (counting-allocator proof) and `pekit-cli` (the `pekit` command: `inspect` and `digest`, text or JSON).
 - Open owner questions: licence of the Authenticode document (D5), input type (D4). See `ROADMAP.md`.
