@@ -178,14 +178,54 @@ What the code reads, and the choices made where the documents are silent or conf
   size is not given as a number in the sources). FileAlignment must be a power of two in 512 to 65,536 and SectionAlignment
   at least FileAlignment; the other P10 rules are reported as violations, not errors.
 - Sections with SizeOfRawData zero are skipped by the digest and read no file bytes; their pointer is not checked.
-- C6 (new, unverified): A8 step 14 counts SUM_OF_BYTES_HASHED as a byte count and uses it as a file offset. The crate
-  uses the end offset of the last hashed section (or SizeOfHeaders when there is none). They are equal when the sections
-  are contiguous after the headers; they differ when there are gaps, where the literal reading would hash bytes twice.
-- C1 default: trailing bytes are hashed (the 2008 document), excluding only the certificate table; `Trailing::Skip`
-  follows the page's Appendix A. Settled only by real signed files (`digest.vector`).
+- C6 (settled by measurement, see "Real signed binaries"): A8 step 14's SUM_OF_BYTES_HASHED arithmetic does not reproduce real
+  signatures when there are bytes between the headers and the first section or between sections. The crate hashes those
+  gaps (`RangeKind::Gap`) and starts the trailing bytes at the end of the last section.
+- C1 (settled by measurement): trailing bytes are hashed (the 2008 document), excluding only the certificate table;
+  `Trailing::Skip` follows the page's Appendix A and is kept as an option.
 - C2: the header region is hashed up to SizeOfHeaders, minus the CheckSum field and the certificate directory entry.
 - C3: dwLength is taken to include the 8-byte header and the padding (the page); the blob handed out includes the padding.
 - C4: a certificate table that is not last in the file is accepted; the digest excludes only the table's own bytes.
+- Alignment (changed 2026-12-04): every P10 rule is a reported `Violation`, not an error; see "Real signed binaries".
 - Caps (this crate's, owner D6): 96 sections; 4,096 certificate entries; 64 MiB certificate table; 64 KiB digest chunks.
 - Overlap rule (this crate's, neither document states it): a non-empty section raw range that overlaps the headers or
   another section, or a certificate table that overlaps the headers or a section's raw data, makes `Image::parse` fail.
+
+## Real signed binaries (2026-12-04)
+
+The owner pointed at the signed files already on the development machine. A gated test (`PEKIT_REAL_DIR`, files read
+read-only, nothing copied or stored) reads every PE file of a directory, finds the signed digest inside the PKCS #7 blob
+with a test-only BER reader, hashes the streamed ranges with test-only SHA-1 and SHA-256, and compares. The hash code is in
+the test file only; the crate holds no algorithm. Windows itself reported `crypt32.dll` and `msvbvm60.dll` as validly
+signed (`Get-AuthenticodeSignature`).
+
+| Directory | Signed files checked | Reproduced | Not PE | Unsigned |
+|---|---|---|---|---|
+| `C:\Windows\System32` | 1,164 | all | 0 | 3,434 (catalog-signed or unsigned) |
+| `C:\Windows\SysWOW64` | 717 | all | 6 (16-bit `NE`, correctly refused) | 2,160 |
+| `C:\Windows\System32\drivers` | 307 | all | 0 | 174 |
+| `C:\Windows\Boot\EFI` | 20 | all | 0 | 0 |
+
+Every digest was SHA-1 or SHA-256; no other algorithm occurred. `ntoskrnl.exe` has no embedded table here (catalog-signed),
+so it is not among them; `crypt32.dll` is, and the run is asserted to include it by name.
+
+What the real files settled:
+
+- **C1: trailing data is hashed.** Four files reproduce their digest only when the bytes between the last section and the
+  certificate table are hashed: `wpbbin.exe`, `WPBTBin.exe`, `WPBTBin_PreventBitlocker.exe` and `msvbvm60.dll`; none
+  reproduces only without. The 2008 document is right and the page's Appendix A exclusion 3 is not, for these files.
+- **C6: gaps are hashed.** `msvbvm60.dll` has FileAlignment 0x1000, SizeOfHeaders 0x400 and its first section at 0x1000,
+  so 0xC00 bytes lie between the headers and the first section, and 0x600 bytes between the last section and the table.
+  A digest that skipped the gap, or used the literal `SUM_OF_BYTES_HASHED` arithmetic, failed to match; hashing every byte
+  except the CheckSum field, the 8-byte certificate directory entry and the certificate table matched. For files with no
+  gaps all variants agree.
+- **C2 and C3.** The header region is hashed up to SizeOfHeaders, and the walk that treats dwLength as including the header
+  and padding opened every table in 2,208 files (the blob taken at offset 8 gave a parseable SignedData).
+- **P1.** `e_lfanew` as a 4-byte value and the `PE\0\0` signature gate read every PE file, and every one began with `MZ`.
+  The width is confirmed by observation, not by the page.
+- **P10 over-strictness.** `BrUsbSib.sys` and `CH341SER.SYS` are signed drivers with FileAlignment = SectionAlignment = 0x80.
+  A hard refusal of FileAlignment below 512 was wrong; alignment rules are now violations.
+- **P11.** `.efi` files can carry subsystem 16 (Windows boot application): `bootmgr.efi`, `memtest.efi`, `winload.efi`,
+  `winresume.efi`, `SecConfig.efi`. `bootmgfw.efi`, `bootmgfw_EX.efi` and `SecureBootRecovery.efi` are subsystem 10.
+- **Not measured:** C4 (every table checked was last in the file), SHA-384 and SHA-512 digests, dual-signed files (nested
+  signatures), page-hash signatures, and PE32 files signed with SHA-1 only on other machines.

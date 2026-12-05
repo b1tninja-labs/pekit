@@ -6,10 +6,11 @@ owner decisions, `docs/sources.md` the specification spine and what is unverifie
 `D:\code\AGENTS.md` for work in this project. Read `docs/layout.md` before adding modules. The stack layout is in
 `../diskkit/PLAN.md`. The project is not registered in `PORTFOLIO.md` or `projecthub`; the coordinator does that.
 
-State: M0 to M3 are built (see `ROADMAP.md`, "State"). The library reads headers, the section table, the data
+State: M0 to M4 are built (see `ROADMAP.md`, "State"): the library reads headers, the section table, the data
 directories and the certificate table (`Image`), and streams the Authenticode digest input as labelled ranges
-(`Image::digest_update`). Open: `dos.lfanew` (P1), `digest.trailing` (C1), `digest.vector` and `efi.real-image` (need
-real signed files), `hostile.alloc` (needs the separate counting-allocator probe crate).
+(`Image::digest_update`), measured against 2,208 signed Windows files (`docs/sources.md`, "Real signed binaries").
+Open: `hostile.alloc` (needs the separate counting-allocator probe crate). Gated real-file tests run with
+`PEKIT_REAL_DIR=<dir>` (for example `C:\Windows\System32`) and are skipped otherwise.
 
 ## Commands
 
@@ -27,8 +28,7 @@ Run these from this directory; all four must pass before a change is done.
    Microsoft PE format page, <https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>, and the Authenticode PE
    document, <https://download.microsoft.com/download/9/c/5/9c5b2167-8017-4bae-9fde-d599bac8184a/Authenticode_PE.docx>.
    Cite the fact number (`P7`, `A8`, ...) in the same change as the row that uses it. Anything marked unverified there
-   (the `e_lfanew` width and `MZ` magic, the certificate directory index, conflicts C1 to C4) stays marked until a real
-   signed file or a read of the page settles it. The UEFI specification is **not found**: state nothing about what
+   (C4, the certificate table not being last; SHA-384/512 digests) stays marked until a real signed file settles it. The UEFI specification is **not found**: state nothing about what
    firmware requires.
 2. **Sans-I/O, no dependencies.** No `std::fs`, `std::net`, clock or randomness, no `unsafe` (the manifest's lint table
    forbids it), and no dependency without a stated licence reason. The digest function is caller-supplied; the crate names
@@ -52,7 +52,7 @@ Run these from this directory; all four must pass before a change is done.
 - Do not raise `rust-version` without updating `clippy.toml`, `docs/msrv.md` and CI together.
 - Do not add a dependency without saying why in the commit message.
 - Write scratch output outside the repository; `git add -A` will commit it. Real signed binaries used by gated tests
-  (`COFFKIT_REAL_DIR`) are never copied into the repository.
+  (`PEKIT_REAL_DIR`) are never copied into the repository.
 - Do not delete a markdown heading; the pre-commit hook refuses it.
 - A test that cannot fail is not a test: break the code once, watch it fail, revert.
 - Commit messages carry no AI attribution trailer.
