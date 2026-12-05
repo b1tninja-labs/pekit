@@ -39,12 +39,12 @@ Publish order: `pekit`, wait for the crates.io index to show it, then `pekit-cli
 
 ## What would ship (`cargo package --list`, 2026-12-05)
 
-`pekit`, 34 files, 198 KiB uncompressed (a local `cargo package --no-verify` built the archive and uploaded nothing):
-`.cargo_vcs_info.json`, `.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.lock`, `Cargo.toml`, `Cargo.toml.orig`,
+`pekit`, 34 files, 204.7 KiB uncompressed (`cargo package` built the archive and verified it by compiling the unpacked crate; nothing was uploaded):
+`.cargo_vcs_info.json`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.lock`, `Cargo.toml`, `Cargo.toml.orig`,
 `LICENSE`, `README.md`, `ROADMAP.md`, `clippy.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `docs/layout.md`,
-`docs/msrv.md`, `docs/sources.md`, `src/*.rs` (9 files) and `tests/*.rs` (9 files).
+`docs/msrv.md`, `docs/publishing.md`, `docs/sources.md`, `src/*.rs` (9 files) and `tests/*.rs` (9 files; `docs/publishing.md` counts among the docs).
 
-`pekit-cli`: `.cargo_vcs_info.json`, `.gitignore`, `Cargo.lock`, `Cargo.toml`, `Cargo.toml.orig`, `README.md`,
+`pekit-cli`: `.cargo_vcs_info.json`, `Cargo.lock`, `Cargo.toml`, `Cargo.toml.orig`, `README.md`,
 `clippy.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `src/*.rs` (7 files) and `tests/cli.rs`.
 
 Checks made on those lists:
