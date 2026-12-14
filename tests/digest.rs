@@ -224,21 +224,33 @@ fn a_zero_raw_size_section_is_skipped() {
 }
 
 #[test]
-fn overlapping_raw_ranges_are_refused() {
+fn overlapping_raw_ranges_hash_each_byte_once() {
+    use pekit::header::Violation;
+    // Two sections whose raw ranges overlap, the second wholly new past 0x400.
     let (s0, s1) = (sec(1, 0x200), sec(2, 0x200));
-    // Two sections whose raw ranges overlap.
     let buf = build(&[(0x200, 0x200, &s0), (0x300, 0x200, &s1)], &[], None);
-    assert!(matches!(
-        Image::parse(&buf, &Limits::default()),
-        Err(Error::Invalid(_))
-    ));
-    // A section whose raw data starts inside the headers.
-    let small = sec(3, 0x20);
-    let buf = build(&[(0x1F0, 0x20, &small)], &[], None);
-    assert!(matches!(
-        Image::parse(&buf, &Limits::default()),
-        Err(Error::Invalid(_))
-    ));
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(
+        img.headers()
+            .violations()
+            .contains(&Violation::SectionsOverlap)
+    );
+    assert_eq!(digest(&buf, Trailing::Hash).len(), buf.len() - 4 - 8);
+    // A section that starts inside the headers.
+    let long = sec(3, 0x40);
+    let buf = build(&[(0x1F0, 0x40, &long)], &[], None);
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(
+        img.headers()
+            .violations()
+            .contains(&Violation::SectionOverlapsHeaders)
+    );
+    assert_eq!(digest(&buf, Trailing::Hash).len(), buf.len() - 4 - 8);
+    // A section wholly inside another adds nothing, and both policies agree on where the last one ends.
+    let inner = sec(4, 0x20);
+    let buf = build(&[(0x200, 0x200, &s0), (0x300, 0x20, &inner)], &[], None);
+    assert_eq!(digest(&buf, Trailing::Hash).len(), buf.len() - 4 - 8);
+    assert_eq!(digest(&buf, Trailing::Skip).len(), buf.len() - 4 - 8);
 }
 
 #[test]

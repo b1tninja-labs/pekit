@@ -81,7 +81,9 @@ impl Image<'_> {
     ///
     /// Excluded: the 4-byte `CheckSum` field, the 8-byte certificate directory entry and the
     /// certificate table (A6, A8). Sections with `SizeOfRawData` zero are skipped and the rest
-    /// are taken in ascending `PointerToRawData` order (A7).
+    /// are taken in ascending `PointerToRawData` order (A7). Where raw ranges overlap each other or
+    /// the headers, each byte is hashed once, so a section's range can be shorter than its raw data
+    /// or absent (this crate's rule, measured on signed files; A7 does not say).
     ///
     /// # Errors
     /// [`Error::Invalid`] when `SizeOfHeaders` is too small to hold the `CheckSum` field or the
@@ -138,8 +140,15 @@ impl Image<'_> {
             // Bytes between the end of the previous hashed region and this section are hashed
             // (measured on signed Windows files, C6; the 2008 document does not say so).
             push_around(&mut out, last_end..r.start, &table, RangeKind::Gap);
+            // Only what is not hashed yet: overlapping raw ranges put each byte in the digest once. The table
+            // never overlaps a section or the headers (`Image::parse`).
+            push(
+                &mut out,
+                r.start.max(last_end),
+                r.end,
+                RangeKind::Section(index),
+            );
             last_end = last_end.max(r.end);
-            push(&mut out, r.start, r.end, RangeKind::Section(index));
         }
         if trailing == Trailing::Hash {
             let file_end = self.bytes().len() as u64;

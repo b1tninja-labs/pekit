@@ -59,6 +59,12 @@ pub enum Violation {
     Win32VersionValueNotZero,
     /// LoaderFlags is not zero (P9: "must be zero").
     LoaderFlagsNotZero,
+    /// A section's raw data starts inside the headers (UPX-packed files signed for Windows do this). The digest
+    /// hashes each byte once. Reported by [`Image::parse`](crate::Image::parse).
+    SectionOverlapsHeaders,
+    /// Two sections' raw ranges overlap (NSIS uninstallers signed for Windows do this). The digest hashes each
+    /// byte once. Reported by [`Image::parse`](crate::Image::parse).
+    SectionsOverlap,
 }
 
 /// One data directory entry: a virtual address (a file offset for the certificate table, P14)
@@ -224,6 +230,11 @@ impl Headers {
             directories,
             violations,
         })
+    }
+
+    /// Record a rule break found once the section table has been read.
+    pub(crate) fn report(&mut self, v: Violation) {
+        self.violations.push(v);
     }
 
     /// The raw Machine field (P3).

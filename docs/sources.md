@@ -188,8 +188,9 @@ What the code reads, and the choices made where the documents are silent or conf
 - C4: a certificate table that is not last in the file is accepted; the digest excludes only the table's own bytes.
 - Alignment (changed 2026-12-04): every P10 rule is a reported `Violation`, not an error; see "Real signed binaries".
 - Caps (this crate's, owner D6): 96 sections; 4,096 certificate entries; 64 MiB certificate table; 64 KiB digest chunks.
-- Overlap rule (this crate's, neither document states it): a non-empty section raw range that overlaps the headers or
-  another section, or a certificate table that overlaps the headers or a section's raw data, makes `Image::parse` fail.
+- Overlap rule (this crate's, neither document states it; changed 2026-12-13): a section raw range that overlaps the
+  headers or another section is a reported `Violation` and each byte is hashed once; a certificate table that overlaps
+  the headers or a section's raw data makes `Image::parse` fail. See "Signed files outside the Windows directories".
 
 ## Real signed binaries (2026-12-04)
 
@@ -241,3 +242,25 @@ the signed digest in the blob and reproduced it with a test-only SHA-256 under b
 both policies 2, refused 0). Nothing here changed a row or a decision; it confirms `efi.real-image` and `digest.*` on the
 file a firmware loads first. Comparing the digests needed only a BER/DER walk to the `SpcIndirectDataContent` digest, which
 the test does with a few lines of its own; verifying the signature would need a PKCS #7 parser (`signeddata`, D3).
+
+## Signed files outside the Windows directories (2026-12-13)
+
+`pekit digest` was run read-only over 55,050 PE files found by extension in `C:\Windows\Boot`, both `Program Files`,
+`DriverStore\FileRepository`, `WinSxS` and the rest of `C:\Windows` (hard links counted once). 33,163 had a certificate
+directory entry. A separate Python `hashlib` pass over the signed files was the cross-check.
+
+- 33,147 matched. One mismatch, a Valve SHA-1 file that `Get-AuthenticodeSignature` also reports as `HashMismatch`.
+- Overlapping sections: 7 signed files that Windows accepts (6 `Valid`, 1 `UnknownError`) were refused by the overlap rule of
+  the time: 5 UPX-packed files whose `UPX1` raw data starts inside `SizeOfHeaders`, and 2 NSIS uninstallers whose `.reloc`
+  raw range lies inside `.rsrc`. All 7 signed digests reproduce when each byte is hashed once, which is now the rule.
+- 7 files that Windows reports `NotSigned` carry a stale or zeroed certificate directory entry; `Image::parse` refuses
+  them (6 past the end of the file, 1 with an entry length below 8). Open.
+- Algorithms of the primary signature: 31,317 SHA-256, 1,831 SHA-1, 1 MD5 (an Office file that also has a nested SHA-256
+  signature). No SHA-384 or SHA-512 image digest anywhere, nested signatures included, so those stay unmeasured.
+- About 7,400 files carry nested signatures (inside the first blob, not as further table entries). Their digests matched in
+  the Python check; the CLI compares only the primary one.
+- Machines, all matching: ARM64 365, ARMNT 42, IA64 2 (0x200, which `machine_name` does not name).
+- C4: every signed file with a walkable table has it ending at the end of the file. That shows what signers write, not what
+  Windows accepts elsewhere, so C4 stays unverified.
+- Re-checked with the hardened blob walk: 6,329 of the matched files (all 409 non-x86 ones and a random sample), all match with
+  no warning.

@@ -13,4 +13,6 @@
   synthetic images; no real SHA-384 or SHA-512 signed file has been measured).
 - `pekit digest` reports a match only when every PKCS #7 entry matches, checks the blob's tags and content type, and lists
   what a match does not cover. A certificate table placed between sections is left out of the digest.
+- Section raw ranges that overlap the headers or each other are reported as violations, not refused; the digest takes each
+  byte once (UPX-packed and NSIS files signed for Windows do this).
 - Open owner questions: licence of the Authenticode document (D5), input type (D4). See `ROADMAP.md`.

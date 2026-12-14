@@ -5,7 +5,7 @@ use core::ops::Range;
 
 use crate::cert::CertificateTable;
 use crate::error::{Error, Result};
-use crate::header::Headers;
+use crate::header::{Headers, Violation};
 use crate::limits::Limits;
 use crate::section::SectionTable;
 
@@ -31,10 +31,10 @@ impl<'a> Image<'a> {
     /// # Errors
     /// Any error of [`Headers::parse`], [`SectionTable::parse`] or
     /// [`CertificateTable::parse`]; [`Error::Truncated`] when `SizeOfHeaders` leaves the buffer;
-    /// [`Error::Invalid`] when a section's raw range overlaps the headers or another section, or
-    /// the certificate table overlaps the headers or a section's raw data.
+    /// [`Error::Invalid`] when the certificate table overlaps the headers or a section's raw data. Section raw
+    /// ranges that overlap the headers or each other are reported in [`Headers::violations`], not refused.
     pub fn parse(buf: &'a [u8], limits: &Limits) -> Result<Self> {
-        let headers = Headers::parse(buf, limits)?;
+        let mut headers = Headers::parse(buf, limits)?;
         let sections = SectionTable::parse(
             buf,
             headers.section_table_offset(),
@@ -47,17 +47,20 @@ impl<'a> Image<'a> {
         }
         let mut forbidden: Vec<Range<u64>> = Vec::with_capacity(sections.len() + 1);
         forbidden.push(header_span.clone());
+        let mut inside_headers = false;
         for s in sections.sections() {
             if s.has_raw_data() {
                 let r = s.checked_raw_range(buf.len())?;
-                if r.start < header_span.end {
-                    return Err(Error::Invalid("section raw data overlaps the headers"));
-                }
+                inside_headers |= r.start < header_span.end;
                 forbidden.push(r);
             }
         }
+        // Both happen in files Windows accepts as signed (docs/sources.md), so they are reported, not refused.
+        if inside_headers {
+            headers.report(Violation::SectionOverlapsHeaders);
+        }
         if sections.raw_overlap() {
-            return Err(Error::Invalid("section raw data overlaps another section"));
+            headers.report(Violation::SectionsOverlap);
         }
         let certificates = match headers.certificate_directory() {
             Some(d) => CertificateTable::parse(buf, d.virtual_address, d.size, limits)?,
