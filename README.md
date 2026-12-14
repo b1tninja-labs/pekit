@@ -55,8 +55,10 @@ pekit digest  [--json] [--trailing hash|skip] <file>
 and its output says so every time (`"signature_verified": false`). A match means the file's bytes are the ones the
 signature blob names, not that anyone trustworthy signed it.
 
-The hash functions are original, dependency-free code in the CLI crate (SHA-256, and SHA-1 because older signatures name
-it), tested against the published FIPS 180 vectors. The library names no algorithm.
+The hash functions are original, dependency-free code in the CLI crate (SHA-256; SHA-1 because older signatures name it;
+SHA-384 and SHA-512), tested against the published FIPS 180 vectors. SHA-384 and SHA-512 comparisons are tested against
+those vectors and synthetic images only: no real SHA-384 or SHA-512 signed file has been measured. The library names no
+algorithm.
 
 ```text
 cd pekit-cli

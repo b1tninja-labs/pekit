@@ -17,9 +17,15 @@ fn tlv(tag: u8, c: &[u8]) -> Vec<u8> {
     v
 }
 
-/// A `ContentInfo` shaped like Authenticode's, carrying `digest` as the SHA-256 of `SpcIndirectDataContent`.
-fn blob(digest: &[u8; 32]) -> Vec<u8> {
-    let oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+/// A `ContentInfo` shaped like Authenticode's, carrying `digest` as the digest of `SpcIndirectDataContent`, of the
+/// algorithm its length gives: 32 bytes SHA-256, 48 SHA-384, 64 SHA-512.
+fn blob(digest: &[u8]) -> Vec<u8> {
+    let last = match digest.len() {
+        32 => 0x01,
+        48 => 0x02,
+        _ => 0x03,
+    };
+    let oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last];
     let alg = tlv(0x30, &[tlv(0x06, &oid), tlv(0x05, &[])].concat());
     let digest_info = tlv(0x30, &[alg, tlv(0x04, digest)].concat());
     let spc = tlv(0x30, &[tlv(0x30, &[]), digest_info].concat());
@@ -29,7 +35,7 @@ fn blob(digest: &[u8; 32]) -> Vec<u8> {
 }
 
 /// A small PE32+ with one section and, when `digest` is given, a certificate table holding `blob(digest)`.
-fn image(digest: Option<&[u8; 32]>, text_byte: u8) -> Vec<u8> {
+fn image(digest: Option<&[u8]>, text_byte: u8) -> Vec<u8> {
     let mut v = vec![0u8; 0x200];
     v[0..2].copy_from_slice(b"MZ");
     put32(&mut v, 0x3c, 0x40);
@@ -114,6 +120,43 @@ fn the_comparison_matches_then_mismatches_when_the_image_changes() {
     assert!(out.contains("MISMATCH"));
     for p in [probe, good, changed] {
         let _ = std::fs::remove_file(p);
+    }
+}
+
+#[test]
+fn sha384_and_sha512_blobs_match_then_mismatch_when_the_image_changes() {
+    for (name, len) in [("sha384", 48), ("sha512", 64)] {
+        let probe = file(
+            &format!("probe-{name}.efi"),
+            &image(Some(&vec![0; len]), 0x90),
+        );
+        let (code, out, _) = run(&["digest", probe.to_str().unwrap()]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains(&format!(": {name} signed ")), "{out}");
+        let hex = out
+            .split_once(" computed ")
+            .and_then(|(_, rest)| rest.split_once(" -> "))
+            .unwrap()
+            .0;
+        assert_eq!(hex.len(), 2 * len, "{out}");
+        let d: Vec<u8> = (0..len)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let good = file(&format!("good-{name}.efi"), &image(Some(&d), 0x90));
+        let (code, out, _) = run(&["digest", "--json", good.to_str().unwrap()]);
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains("\"outcome\": \"match\"")
+                && out.contains(&format!("\"algorithm\": \"{name}\"")),
+            "{out}"
+        );
+        let changed = file(&format!("changed-{name}.efi"), &image(Some(&d), 0x91));
+        let (code, out, _) = run(&["digest", changed.to_str().unwrap()]);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("MISMATCH"), "{out}");
+        for p in [probe, good, changed] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 
