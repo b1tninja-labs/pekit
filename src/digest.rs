@@ -70,6 +70,12 @@ fn push(out: &mut Vec<HashRange>, start: u64, end: u64, kind: RangeKind) {
     }
 }
 
+/// [`push`] for a run that may contain the certificate table: the table's bytes are left out wherever it sits.
+fn push_around(out: &mut Vec<HashRange>, run: Range<u64>, table: &Range<u64>, kind: RangeKind) {
+    push(out, run.start, table.start.min(run.end), kind);
+    push(out, table.end.max(run.start), run.end, kind);
+}
+
 impl Image<'_> {
     /// The byte ranges the Authenticode digest covers, in order. Empty ranges are omitted.
     ///
@@ -118,6 +124,10 @@ impl Image<'_> {
                 RangeKind::HeaderAfterChecksum,
             ),
         }
+        // Empty when there is no table, so `push_around` then keeps the whole run.
+        let table = self
+            .certificates()
+            .map_or(u64::MAX..u64::MAX, |t| t.start()..t.end());
         let mut last_end = headers_end;
         let mut order: Vec<(usize, &crate::section::Section)> =
             self.sections().sections().iter().enumerate().collect();
@@ -127,30 +137,14 @@ impl Image<'_> {
             let r = s.checked_raw_range(self.bytes().len())?;
             // Bytes between the end of the previous hashed region and this section are hashed
             // (measured on signed Windows files, C6; the 2008 document does not say so).
-            push(&mut out, last_end, r.start, RangeKind::Gap);
+            push_around(&mut out, last_end..r.start, &table, RangeKind::Gap);
             last_end = last_end.max(r.end);
             push(&mut out, r.start, r.end, RangeKind::Section(index));
         }
         if trailing == Trailing::Hash {
             let file_end = self.bytes().len() as u64;
-            match self.certificates() {
-                Some(t) => {
-                    // Everything after the last section except the table itself.
-                    push(
-                        &mut out,
-                        last_end,
-                        t.start().max(last_end),
-                        RangeKind::Trailing,
-                    );
-                    push(
-                        &mut out,
-                        t.end().max(last_end),
-                        file_end,
-                        RangeKind::Trailing,
-                    );
-                }
-                None => push(&mut out, last_end, file_end, RangeKind::Trailing),
-            }
+            // Everything after the last section except the table itself.
+            push_around(&mut out, last_end..file_end, &table, RangeKind::Trailing);
         }
         Ok(out)
     }

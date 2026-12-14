@@ -670,3 +670,17 @@ fn bytes_between_the_headers_and_a_section_and_between_sections_are_hashed() {
     expected.extend_from_slice(&buf[CERT_ENTRY + 8..]);
     assert_eq!(d, expected);
 }
+
+#[test]
+fn a_certificate_table_in_a_gap_is_excluded_from_the_digest() {
+    // The table sits between the headers and the only section: its bytes must not enter the digest.
+    let s0 = sec(1, 0x20);
+    let mut buf = build(&[(0x400, 0x20, &s0)], &[], None);
+    buf[0x200..0x210].copy_from_slice(&cert16());
+    buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x200u32.to_le_bytes());
+    buf[CERT_ENTRY + 4..CERT_ENTRY + 8].copy_from_slice(&16u32.to_le_bytes());
+    let before = digest(&buf, Trailing::Hash);
+    assert_eq!(before.len(), buf.len() - 4 - 8 - 16);
+    buf[0x208..0x210].copy_from_slice(b"CHANGED!");
+    assert_eq!(digest(&buf, Trailing::Hash), before);
+}
