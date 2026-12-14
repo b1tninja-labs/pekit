@@ -85,10 +85,11 @@ directories, 4,096 certificate entries); a blob is searched by a BER reader capp
 |---|---|---|
 | [ok] | `pekit inspect [--json] <file>`: headers, machine, subsystem, sections, data directories, certificate table and blob extents, as text or JSON | `pekit-cli/tests/cli.rs` |
 | [ok] | `pekit digest [--json] [--trailing hash or skip] <file>`: computes the Authenticode digest (SHA-256, or SHA-1 when the blob names it) and compares it with the digest in each PKCS #7 entry; exit 0 match, 3 mismatch, 4 nothing to compare; the output states that the signature is **not** verified | `cli::the_comparison_matches_then_mismatches_when_the_image_changes` (broken once: comparison forced to match, the test failed, reverted) |
+| [ok] | `pekit survey [--json] <dir>` (2026-12-13): the `digest` comparison over each `MZ` file directly in a directory (no recursion, links not followed), one file in memory at a time, 10,000 files listed at most, control characters in names replaced in text; exit 0 no mismatch, 3 any mismatch; the signature is **not** verified | `cli::survey_reports_each_mz_file_and_totals_without_recursing` (broken once), `survey::tests::the_file_cap_keeps_the_first_names_and_says_so`, `survey::tests::terminal_controls_are_replaced` |
 | [ok] | hostile input: truncated or garbage files, unknown options and missing files exit non-zero without a panic; deep BER nesting is refused | `cli::hostile_and_missing_input_is_an_error_not_a_panic`, `ber::tests::hostile_inputs_never_panic` |
 | [ok] | std-only SHA-256 and SHA-1, original code in the CLI crate | unit tests against the FIPS 180 vectors (empty, "abc", the 448-bit message, one million "a" for SHA-256). The vectors are the published ones, recalled from memory and confirmed by the implementation matching them; they were not read from the `primarysource` corpus |
 | [ok] | measured on real files: `bootmgfw.efi` from a Server 2025 ESP (MATCH), a byte-flipped copy (MISMATCH, exit 3), `crypt32.dll` from `System32` and `SysWOW64` (PE32, MATCH) | manual run, 2026-12-05 |
-| [open] | SHA-384 and SHA-512 (unverified, `docs/sources.md`), counter-signatures and the signing time, a directory survey, a streaming reader for files over 512 MiB | none |
+| [open] | SHA-384 and SHA-512 (unverified, `docs/sources.md`), counter-signatures and the signing time, a streaming reader for files over 512 MiB | none |
 | [owner] | PKCS #7 signature verification is out of scope (D3, D9): it needs `signeddata` and `x509kit` | |
 
 ## Owner decisions
