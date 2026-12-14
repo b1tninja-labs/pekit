@@ -8,6 +8,9 @@ pekit inspect [--json] <file>
 pekit digest  [--json] [--trailing hash|skip] <file>
 ```
 
+`digest` compares SHA-1, SHA-256, SHA-384 and SHA-512 digests, as the signature names them. SHA-384 and SHA-512 are
+tested against the FIPS 180 vectors and synthetic images; no real SHA-384 or SHA-512 signed file has been measured.
+
 `digest` is a digest comparison only: it does not verify the PKCS #7 signature, the signer or the certificate chain.
 Exit codes: 0 match, 3 mismatch, 4 nothing to compare, 1 error, 2 usage. Full description: the `pekit` repository's
 README.

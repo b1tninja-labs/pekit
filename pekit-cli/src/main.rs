@@ -1,7 +1,8 @@
 //! `pekit`: inspect a PE file and compare its Authenticode digest, read-only.
 //!
 //! The library is sans-I/O; this binary does the I/O (it reads the whole file, up to [`MAX_FILE`] bytes) and supplies
-//! the hash functions (`sha256.rs`, `sha1.rs`, no dependency). It extracts and hashes; it never verifies a signature.
+//! the hash functions (`sha256.rs`, `sha512.rs`, `sha1.rs`, no dependency). It extracts and hashes; it never verifies a
+//! signature.
 
 #![allow(
     clippy::many_single_char_names,
@@ -17,6 +18,7 @@ mod inspect;
 mod json;
 mod sha1;
 mod sha256;
+mod sha512;
 mod verify;
 
 use std::io::Read;
@@ -36,8 +38,9 @@ usage:
   pekit --help | --version
 
 inspect  headers, machine, subsystem, sections, data directories and the certificate table.
-digest   computes the Authenticode image digest (SHA-256, or SHA-1 when the signature names it) and compares it with
-         the digest recorded in each PKCS #7 entry. It does NOT verify the signature, the signer or the chain.
+digest   computes the Authenticode image digest (SHA-256, or SHA-1, SHA-384 or SHA-512 when the signature names it)
+         and compares it with the digest recorded in each PKCS #7 entry. It does NOT verify the signature, the signer or the
+         chain.
          Exit codes: 0 match, 3 mismatch, 4 nothing to compare, 1 error, 2 usage.
 --json   machine-readable output. --trailing chooses how bytes after the last section are treated (default hash).
 ";

@@ -5,12 +5,14 @@ use pekit::Image;
 use pekit::digest::Trailing;
 
 use crate::json::{J, hex};
-use crate::{ber, sha1::Sha1, sha256::Sha256};
+use crate::{ber, sha1::Sha1, sha256::Sha256, sha512::Sha512};
 
 pub const NOTICE: &str = "digest comparison only: the PKCS #7 signature, the signer and the certificate chain are NOT verified";
 
 const OID_SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
 const OID_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+const OID_SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
 
 pub struct Entry {
     pub entry_offset: u64,
@@ -53,9 +55,16 @@ fn sha1_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
     Ok(h.finish())
 }
 
+fn sha512_of(img: &Image<'_>, t: Trailing, mut h: Sha512) -> Result<Vec<u8>, String> {
+    img.digest_update(t, |c| h.update(c))
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(h.finish())
+}
+
 pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
     let sha256 = sha256_of(img, trailing)?;
-    let mut sha1: Option<Vec<u8>> = None;
+    // The others are computed once each, and only when an entry names them.
+    let (mut sha1, mut sha384, mut sha512) = (None, None, None);
     let mut entries = Vec::new();
     if let Some(t) = img.certificates() {
         for e in t.entries().iter().filter(|e| e.is_pkcs_signed_data()) {
@@ -77,6 +86,18 @@ pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
                         sha1 = Some(sha1_of(img, trailing)?);
                     }
                     r.computed.clone_from(&sha1);
+                } else if oid == OID_SHA384 {
+                    r.algorithm = Some("sha384");
+                    if sha384.is_none() {
+                        sha384 = Some(sha512_of(img, trailing, Sha512::new_384())?);
+                    }
+                    r.computed.clone_from(&sha384);
+                } else if oid == OID_SHA512 {
+                    r.algorithm = Some("sha512");
+                    if sha512.is_none() {
+                        sha512 = Some(sha512_of(img, trailing, Sha512::new())?);
+                    }
+                    r.computed.clone_from(&sha512);
                 } else {
                     r.outcome = "unsupported-algorithm";
                 }
