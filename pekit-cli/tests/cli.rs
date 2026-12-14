@@ -29,7 +29,9 @@ fn blob(digest: &[u8]) -> Vec<u8> {
     let alg = tlv(0x30, &[tlv(0x06, &oid), tlv(0x05, &[])].concat());
     let digest_info = tlv(0x30, &[alg, tlv(0x04, digest)].concat());
     let spc = tlv(0x30, &[tlv(0x30, &[]), digest_info].concat());
-    let encap = tlv(0x30, &[tlv(0x06, &[1]), tlv(0xa0, &spc)].concat());
+    // SPC_INDIRECT_DATA_OBJID, 1.3.6.1.4.1.311.2.1.4 (docs/sources.md A3).
+    let content_type = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04];
+    let encap = tlv(0x30, &[tlv(0x06, &content_type), tlv(0xa0, &spc)].concat());
     let sd = tlv(0x30, &[tlv(0x02, &[1]), tlv(0x31, &[]), encap].concat());
     tlv(0x30, &[tlv(0x06, &[1]), tlv(0xa0, &sd)].concat())
 }
@@ -269,4 +271,81 @@ fn survey_reports_each_mz_file_and_totals_without_recursing() {
     assert_eq!(run(&["survey"]).0, 2);
     assert_eq!(run(&["survey", "--trailing", "skip", path]).0, 2);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Append one more PKCS #7 entry holding `blob` to the table of a signed `image`.
+fn add_entry(v: &mut Vec<u8>, blob: &[u8]) {
+    let mut entry = u32::try_from(blob.len() + 8)
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    entry.extend_from_slice(&[0, 2, 2, 0]);
+    entry.extend_from_slice(blob);
+    while entry.len() % 8 != 0 {
+        entry.push(0);
+    }
+    let size = u32::from_le_bytes(v[OPT + 148..OPT + 152].try_into().unwrap());
+    put32(v, OPT + 148, size + u32::try_from(entry.len()).unwrap());
+    v.extend_from_slice(&entry);
+}
+
+#[test]
+fn a_matching_entry_does_not_make_up_for_one_that_cannot_be_compared() {
+    let d = computed_digest("two-probe.efi");
+    // An unreadable first entry, then a good second one.
+    let mut v = image(Some(&d), 0x90);
+    let start = v.len()
+        - usize::try_from(u32::from_le_bytes(
+            v[OPT + 148..OPT + 152].try_into().unwrap(),
+        ))
+        .unwrap();
+    let good = v.split_off(start);
+    put32(&mut v, OPT + 148, 0);
+    add_entry(&mut v, &[0x30, 0x03, 0x02, 0x01, 0x01]);
+    add_entry(&mut v, &good[8..]);
+    let p = file("two.efi", &v);
+    let (code, out, _) = run(&["digest", p.to_str().unwrap()]);
+    assert_eq!(code, 4, "{out}");
+    assert!(
+        out.contains("NO-DIGEST-FOUND") && out.contains("result: NO-DIGEST-FOUND"),
+        "{out}"
+    );
+    let _ = std::fs::remove_file(p);
+}
+
+#[test]
+fn skip_does_not_call_a_file_with_left_out_bytes_a_match() {
+    let d = computed_digest("skip-probe.efi");
+    let mut v = image(Some(&d), 0x90);
+    v.extend_from_slice(b"appended after the table");
+    let p = file("appended.efi", &v);
+    let path = p.to_str().unwrap();
+    assert_eq!(run(&["digest", path]).0, 3);
+    let (code, out, _) = run(&["digest", "--trailing", "skip", path]);
+    assert_eq!(code, 4, "{out}");
+    assert!(
+        out.contains("result: PARTIAL-MATCH") && out.contains("not at the end of the file"),
+        "{out}"
+    );
+    let _ = std::fs::remove_file(p);
+}
+
+#[test]
+fn a_huge_digest_is_not_echoed_and_names_cannot_steer_the_terminal() {
+    // A 100-byte "SHA-256" is not a digest: nothing to compare, nothing echoed.
+    let mut v = image(Some(&[0x5a; 100]), 0x90);
+    v[OPT + 240..OPT + 245].copy_from_slice(b"\x1b[2J\xe2");
+    let p = file("huge.efi", &v);
+    let path = p.to_str().unwrap();
+    let (code, out, _) = run(&["digest", "--json", path]);
+    assert_eq!(code, 4, "{out}");
+    assert!(!out.contains("5a5a5a5a"), "{out}");
+    let (_, out, _) = run(&["inspect", path]);
+    assert!(
+        out.is_ascii() && out.contains("\\x1b[2J\\xe2") && !out.contains('\x1b'),
+        "{out}"
+    );
+    // `--` ends the options.
+    assert_eq!(run(&["inspect", "--", path]).0, 0);
+    let _ = std::fs::remove_file(p);
 }

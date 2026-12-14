@@ -48,6 +48,8 @@ struct Row {
     /// Distinct (algorithm, outcome) pairs, so a file with thousands of entries stays one short line.
     comparisons: Vec<Comparison>,
     error: Option<String>,
+    /// The file-level result of the comparison, when one ran.
+    compared: Option<&'static str>,
 }
 
 impl Row {
@@ -56,17 +58,10 @@ impl Row {
     }
 
     fn result(&self) -> &'static str {
-        if self.error.is_some() {
-            return "error";
+        match self.compared {
+            Some(r) if self.error.is_none() => r,
+            _ => "error",
         }
-        ["mismatch", "match", "unsupported-algorithm"]
-            .into_iter()
-            .find(|o| self.has(o))
-            .unwrap_or(if self.comparisons.is_empty() {
-                "unsigned"
-            } else {
-                "no-digest-found"
-            })
     }
 }
 
@@ -138,6 +133,7 @@ fn examine(dir: &Path, name: &OsString) -> Row {
     });
     match verify::run(&img, Trailing::Hash) {
         Ok(report) => {
+            row.compared = Some(report.result());
             for e in &report.entries {
                 let same = row
                     .comparisons
@@ -312,8 +308,8 @@ fn clean(s: &str) -> String {
 }
 
 /// The output and exit code of `pekit survey`; an error only when the directory itself cannot be read.
-pub fn run(dir: &str, json: bool) -> Result<(String, u8), String> {
-    let s = Survey::read(Path::new(dir), MAX_LISTED)?;
+pub fn run(dir: &Path, json: bool) -> Result<(String, u8), String> {
+    let s = Survey::read(dir, MAX_LISTED)?;
     let out = if json { s.json().render() } else { s.text() };
     Ok((out, s.exit_code()))
 }

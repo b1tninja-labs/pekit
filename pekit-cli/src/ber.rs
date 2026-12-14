@@ -54,19 +54,45 @@ fn children(content: &[u8], depth: usize) -> Vec<(u8, &[u8])> {
     v
 }
 
+/// The content type of `SpcIndirectDataContent`, 1.3.6.1.4.1.311.2.1.4 (docs/sources.md A3), as OID content bytes.
+const SPC_INDIRECT_DATA: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04];
+
+const SEQUENCE: u8 = 0x30;
+const EXPLICIT_0: u8 = 0xa0;
+const OID: u8 = 0x06;
+const OCTET_STRING: u8 = 0x04;
+
+/// The content of the element at `index`, only when it carries `tag`.
+fn nth<'a>(kids: &[(u8, &'a [u8])], index: usize, tag: u8) -> Option<&'a [u8]> {
+    kids.get(index).filter(|k| k.0 == tag).map(|k| k.1)
+}
+
+/// The content of the single element that `buf` starts with, only when it carries `tag`.
+fn open(buf: &[u8], tag: u8, depth: usize) -> Option<&[u8]> {
+    tlv(buf, depth).filter(|e| e.0 == tag).map(|e| e.1)
+}
+
+/// The length of the outer element of a blob; anything after it is padding, or something that does not belong.
+pub fn element_len(blob: &[u8]) -> Option<usize> {
+    tlv(blob, 0).map(|e| e.2)
+}
+
 /// The (digest algorithm OID content bytes, digest) of the `SpcIndirectDataContent` inside an Authenticode
-/// `SignedData` blob, or `None` when the blob does not have that shape.
+/// `SignedData` blob, or `None` when the blob does not have that shape (tags and the content type are checked).
 pub fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    let (_, ci, _) = tlv(blob, 0)?; // ContentInfo
-    let wrapper = children(ci, 1).get(1)?.1; // [0] EXPLICIT
-    let (_, sd, _) = tlv(wrapper, 1)?; // SignedData
-    let encap = children(sd, 2).get(2)?.1; // encapContentInfo
-    let content = children(encap, 3).get(1)?.1; // [0] EXPLICIT
-    let (_, spc, _) = tlv(content, 3)?; // SpcIndirectDataContent
-    let digest_info = children(spc, 4).get(1)?.1;
-    let kids = children(digest_info, 5);
-    let alg = children(kids.first()?.1, 6);
-    Some((alg.first()?.1.to_vec(), kids.get(1)?.1.to_vec()))
+    let ci = open(blob, SEQUENCE, 0)?; // ContentInfo
+    let sd = open(nth(&children(ci, 1), 1, EXPLICIT_0)?, SEQUENCE, 1)?; // SignedData
+    let encap = children(nth(&children(sd, 2), 2, SEQUENCE)?, 3); // encapContentInfo
+    if nth(&encap, 0, OID)? != SPC_INDIRECT_DATA {
+        return None;
+    }
+    let spc = open(nth(&encap, 1, EXPLICIT_0)?, SEQUENCE, 3)?; // SpcIndirectDataContent
+    let digest_info = children(nth(&children(spc, 4), 1, SEQUENCE)?, 5);
+    let alg = children(nth(&digest_info, 0, SEQUENCE)?, 6);
+    Some((
+        nth(&alg, 0, OID)?.to_vec(),
+        nth(&digest_info, 1, OCTET_STRING)?.to_vec(),
+    ))
 }
 
 #[cfg(test)]
@@ -100,7 +126,10 @@ mod tests {
         );
         let digest_info = t(0x30, &[alg, t(0x04, &[7; 20])].concat());
         let spc = t(0x30, &[t(0x30, &[]), digest_info].concat());
-        let encap = t(0x30, &[t(0x06, &[1]), t(0xa0, &spc)].concat());
+        let encap = t(
+            0x30,
+            &[t(0x06, super::SPC_INDIRECT_DATA), t(0xa0, &spc)].concat(),
+        );
         let sd = t(0x30, &[t(0x02, &[1]), t(0x31, &[]), encap].concat());
         let ci = t(0x30, &[t(0x06, &[1]), t(0xa0, &sd)].concat());
         let (oid, d) = signed_digest(&ci).unwrap();

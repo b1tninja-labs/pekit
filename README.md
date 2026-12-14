@@ -50,7 +50,9 @@ pekit survey  [--json] <dir>
 - `inspect` prints the format (PE32 or PE32+), machine, subsystem, sections, data directories and the certificate table
   (offset, size, each entry and its signature blob extent), as text or JSON.
 - `digest` computes the Authenticode image digest and compares it with the digest recorded in each PKCS #7 entry. Exit
-  code 0 is a match, 3 a mismatch, 4 nothing to compare, 1 an error, 2 a usage error.
+  code 0 is a match, 3 a mismatch, 4 a file that could not be compared as a whole, 1 an error, 2 a usage error. A match
+  needs every PKCS #7 entry to match; an entry that cannot be read is never made up for by another. `--trailing skip`
+  reports `partial-match` (exit 4) when it leaves bytes of the file out. Warnings name what a match does not cover.
 - `survey` runs the same comparison on every regular file directly in a directory that starts `MZ` (no recursion, links
   are not followed) and reports machine, format, subsystem, signed or not, and the outcome or parse error for each, then
   totals. It reads one file at a time (512 MiB each at most), lists at most 10,000 files by name and says when it stops
@@ -58,8 +60,9 @@ pekit survey  [--json] <dir>
   usage error; a file that does not parse is reported and does not change the exit code.
 
 **`digest` is a digest comparison only.** It does not verify the PKCS #7 signature, the signer or the certificate chain,
-and its output says so every time (`"signature_verified": false`). A match means the file's bytes are the ones the
-signature blob names, not that anyone trustworthy signed it.
+and its output says so every time (`"signature_verified": false`). A match means the bytes the digest covers are the ones
+the signature blob names, not that anyone trustworthy signed it. The digest never covers the checksum, the certificate
+directory entry or the certificate table, so those can differ between two files that both match.
 
 The hash functions are original, dependency-free code in the CLI crate (SHA-256; SHA-1 because older signatures name it;
 SHA-384 and SHA-512), tested against the published FIPS 180 vectors. SHA-384 and SHA-512 comparisons are tested against

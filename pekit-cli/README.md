@@ -13,7 +13,8 @@ pekit survey  [--json] <dir>
 tested against the FIPS 180 vectors and synthetic images; no real SHA-384 or SHA-512 signed file has been measured.
 
 `digest` is a digest comparison only: it does not verify the PKCS #7 signature, the signer or the certificate chain.
-Exit codes: 0 match, 3 mismatch, 4 nothing to compare, 1 error, 2 usage. Full description: the `pekit` repository's
+Exit codes: 0 match (every PKCS #7 entry), 3 mismatch, 4 not comparable as a whole, 1 error, 2 usage. The digest never covers
+the checksum, the certificate directory entry or the certificate table. Full description: the `pekit` repository's
 README.
 
 `survey` runs the same comparison, with the same limit on what it proves, over every `MZ` file directly in a directory

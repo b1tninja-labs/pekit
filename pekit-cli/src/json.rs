@@ -68,8 +68,13 @@ fn esc(o: &mut String, s: &str) {
         match c {
             '"' => o.push_str("\\\""),
             '\\' => o.push_str("\\\\"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => write!(o, "\\u{:04x}", c as u32).unwrap(),
-            c => o.push(c),
+            c if (' '..='~').contains(&c) => o.push(c),
+            c => {
+                // ASCII-only output: no bidi override or line separator reaches a terminal as itself.
+                for u in c.encode_utf16(&mut [0; 2]) {
+                    write!(o, "\\u{u:04x}").unwrap();
+                }
+            }
         }
     }
     o.push('"');

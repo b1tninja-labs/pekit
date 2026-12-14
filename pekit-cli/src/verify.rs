@@ -26,19 +26,73 @@ pub struct Report {
     pub entries: Vec<Entry>,
     pub trailing: Trailing,
     pub sha256: Vec<u8>,
+    /// Bytes of the file that `--trailing skip` leaves out of the digest and the default does not.
+    pub unhashed: u64,
+    /// Things that a match does not cover.
+    pub warnings: Vec<String>,
 }
 
 impl Report {
-    /// 0 when some entry matches and none mismatches, 3 on any mismatch, 4 when nothing could be compared.
-    pub fn exit_code(&self) -> u8 {
-        if self.entries.iter().any(|e| e.outcome == "mismatch") {
-            3
-        } else if self.entries.iter().any(|e| e.outcome == "match") {
-            0
+    /// One word for the whole file. A match needs every PKCS #7 entry to match: an entry that cannot be compared
+    /// is never made up for by another one.
+    pub fn result(&self) -> &'static str {
+        let has = |o: &str| self.entries.iter().any(|e| e.outcome == o);
+        if has("mismatch") {
+            "mismatch"
+        } else if self.entries.is_empty() {
+            "unsigned"
+        } else if has("unsupported-algorithm") {
+            "unsupported-algorithm"
+        } else if has("no-digest-found") {
+            "no-digest-found"
+        } else if self.unhashed > 0 {
+            "partial-match"
         } else {
-            4
+            "match"
         }
     }
+
+    /// 0 for a match, 3 for any mismatch, 4 when the file could not be compared as a whole.
+    pub fn exit_code(&self) -> u8 {
+        match self.result() {
+            "match" => 0,
+            "mismatch" => 3,
+            _ => 4,
+        }
+    }
+}
+
+fn warnings(img: &Image<'_>) -> Vec<String> {
+    let mut w = Vec::new();
+    let Some(t) = img.certificates() else {
+        return w;
+    };
+    if !t.is_at_end_of(img.bytes().len()) {
+        w.push("the certificate table is not at the end of the file".to_string());
+    }
+    let pkcs = t.entries().iter().filter(|e| e.is_pkcs_signed_data());
+    let signed = pkcs.clone().count();
+    if signed > 1 {
+        w.push(format!("{signed} PKCS #7 entries: all of them must match"));
+    }
+    if t.len() > signed {
+        w.push(format!(
+            "{} certificate table entries are not PKCS #7 and are neither hashed nor compared",
+            t.len() - signed
+        ));
+    }
+    if pkcs
+        .filter_map(|e| e.blob().get(ber::element_len(e.blob())?..))
+        .any(|rest| rest.iter().any(|&b| b != 0))
+    {
+        w.push("a signature blob has non-zero bytes after its DER element".to_string());
+    }
+    w
+}
+
+fn hashed_len(img: &Image<'_>, t: Trailing) -> Result<u64, String> {
+    let ranges = img.hash_ranges(t).map_err(|e| format!("{e:?}"))?;
+    Ok(ranges.iter().map(|r| r.range.end - r.range.start).sum())
 }
 
 fn sha256_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
@@ -76,6 +130,20 @@ pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
                 outcome: "no-digest-found",
             };
             if let Some((oid, signed)) = ber::signed_digest(e.blob()) {
+                // Only a digest of a possible size is kept, so a huge OCTET STRING is never echoed.
+                let want = [
+                    (OID_SHA1, 20),
+                    (OID_SHA256, 32),
+                    (OID_SHA384, 48),
+                    (OID_SHA512, 64),
+                ]
+                .iter()
+                .find(|a| a.0 == oid)
+                .map(|a| a.1);
+                if want.map_or(signed.len() > 64, |n| signed.len() != n) {
+                    entries.push(r);
+                    continue;
+                }
                 r.signed = Some(signed);
                 if oid == OID_SHA256 {
                     r.algorithm = Some("sha256");
@@ -112,10 +180,13 @@ pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
             entries.push(r);
         }
     }
+    let unhashed = hashed_len(img, Trailing::Hash)?.saturating_sub(hashed_len(img, trailing)?);
     Ok(Report {
         entries,
         trailing,
         sha256,
+        unhashed,
+        warnings: warnings(img),
     })
 }
 
@@ -155,6 +226,12 @@ pub fn json(r: &Report) -> J {
                     .collect(),
             ),
         ),
+        ("unhashed_bytes", J::Num(r.unhashed)),
+        (
+            "warnings",
+            J::Arr(r.warnings.iter().map(|w| J::s(w.as_str())).collect()),
+        ),
+        ("result", J::s(r.result())),
         ("exit_code", J::Num(u64::from(r.exit_code()))),
     ])
 }
@@ -174,6 +251,16 @@ pub fn text(r: &Report) -> String {
             e.outcome.to_uppercase()
         ));
     }
+    if r.unhashed > 0 {
+        o.push_str(&format!(
+            "{} bytes are left out of the digest by --trailing skip\n",
+            r.unhashed
+        ));
+    }
+    for w in &r.warnings {
+        o.push_str(&format!("warning: {w}\n"));
+    }
+    o.push_str(&format!("result: {}\n", r.result().to_uppercase()));
     o.push_str(&format!("{NOTICE}\n"));
     o
 }

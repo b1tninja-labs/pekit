@@ -22,7 +22,9 @@ mod sha512;
 mod survey;
 mod verify;
 
-use std::io::Read;
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pekit::digest::Trailing;
@@ -43,7 +45,7 @@ inspect  headers, machine, subsystem, sections, data directories and the certifi
 digest   computes the Authenticode image digest (SHA-256, or SHA-1, SHA-384 or SHA-512 when the signature names it)
          and compares it with the digest recorded in each PKCS #7 entry. It does NOT verify the signature, the signer or the
          chain.
-         Exit codes: 0 match, 3 mismatch, 4 nothing to compare, 1 error, 2 usage.
+         Exit codes: 0 every entry matches, 3 mismatch, 4 not comparable as a whole, 1 error, 2 usage.
 survey   the same comparison for every MZ file directly in <dir> (no recursion, links not followed), with totals.
          Signatures are NOT verified. Exit codes: 0 no mismatch, 3 any mismatch, 1 directory unreadable, 2 usage.
 --json   machine-readable output. --trailing chooses how bytes after the last section are treated (default hash).
@@ -79,29 +81,36 @@ struct Args {
     cmd: String,
     json: bool,
     trailing: Trailing,
-    file: String,
+    file: PathBuf,
 }
 
-fn parse_args(a: &[String]) -> Result<Args, String> {
-    let cmd = a.first().ok_or("missing command")?.clone();
+fn parse_args(a: &[OsString]) -> Result<Args, String> {
+    let cmd = a
+        .first()
+        .ok_or("missing command")?
+        .to_string_lossy()
+        .into_owned();
     if cmd != "inspect" && cmd != "digest" && cmd != "survey" {
         return Err(format!("unknown command {cmd:?}"));
     }
     let (mut json, mut trailing, mut file) = (false, Trailing::Hash, None);
     let mut it = a[1..].iter();
+    let mut options = true;
     while let Some(x) = it.next() {
-        match x.as_str() {
-            "--json" => json = true,
-            "--trailing" if cmd == "digest" => {
-                trailing = match it.next().map(String::as_str) {
+        // A name that is not Unicode is never an option.
+        match x.to_str().filter(|_| options) {
+            Some("--") => options = false,
+            Some("--json") => json = true,
+            Some("--trailing") if cmd == "digest" => {
+                trailing = match it.next().and_then(|v| v.to_str()) {
                     Some("hash") => Trailing::Hash,
                     Some("skip") => Trailing::Skip,
                     _ => return Err("--trailing takes hash or skip".into()),
                 };
             }
-            s if s.starts_with("--") => return Err(format!("unknown option {s}")),
-            s => {
-                if file.replace(s.to_string()).is_some() {
+            Some(s) if s.starts_with("--") => return Err(format!("unknown option {s}")),
+            _ => {
+                if file.replace(PathBuf::from(x)).is_some() {
                     return Err("more than one file".into());
                 }
             }
@@ -121,7 +130,7 @@ fn run(args: &Args) -> Result<(String, u8), String> {
     }
     let buf = read_file(&args.file)?;
     let img = Image::parse(&buf, &Limits::default())
-        .map_err(|e| format!("{}: not a readable PE image ({e:?})", args.file))?;
+        .map_err(|e| format!("{}: not a readable PE image ({e:?})", args.file.display()))?;
     if args.cmd == "inspect" {
         let out = if args.json {
             inspect::json(&img, buf.len()).render()
@@ -130,7 +139,8 @@ fn run(args: &Args) -> Result<(String, u8), String> {
         };
         return Ok((out, 0));
     }
-    let r = verify::run(&img, args.trailing).map_err(|e| format!("{}: {e}", args.file))?;
+    let r =
+        verify::run(&img, args.trailing).map_err(|e| format!("{}: {e}", args.file.display()))?;
     let out = if args.json {
         verify::json(&r).render()
     } else {
@@ -139,16 +149,28 @@ fn run(args: &Args) -> Result<(String, u8), String> {
     Ok((out, r.exit_code()))
 }
 
-fn main() -> ExitCode {
-    let a: Vec<String> = std::env::args().skip(1).collect();
-    match a.first().map(String::as_str) {
-        Some("--help" | "-h" | "help") => {
-            print!("{USAGE}");
-            return ExitCode::SUCCESS;
+/// Write to stdout without panicking: a reader that goes away (`pekit ... | head`) is not an error.
+fn emit(out: &str, code: u8) -> ExitCode {
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(out.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => ExitCode::from(code),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("pekit: cannot write the output: {e}");
+            ExitCode::from(1)
         }
+    }
+}
+
+fn main() -> ExitCode {
+    let a: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match a.first().and_then(|x| x.to_str()) {
+        Some("--help" | "-h" | "help") => return emit(USAGE, 0),
         Some("--version") => {
-            println!("pekit {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
+            return emit(&format!("pekit {}\n", env!("CARGO_PKG_VERSION")), 0);
         }
         _ => {}
     }
@@ -160,10 +182,7 @@ fn main() -> ExitCode {
         }
     };
     match run(&args) {
-        Ok((out, code)) => {
-            print!("{out}");
-            ExitCode::from(code)
-        }
+        Ok((out, code)) => emit(&out, code),
         Err(e) => {
             eprintln!("pekit: {e}");
             ExitCode::from(1)

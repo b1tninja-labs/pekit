@@ -27,10 +27,16 @@ const DIR_NAMES: [&str; 16] = [
 ];
 
 fn section_name(s: &pekit::section::Section) -> String {
-    String::from_utf8_lossy(s.name_bytes())
-        .chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
+    // Printable ASCII as it is, every other byte as \xNN, so a name cannot steer a terminal or hide bytes.
+    let mut o = String::new();
+    for &b in s.name_bytes() {
+        if b == b' ' || b.is_ascii_graphic() {
+            o.push(char::from(b));
+        } else {
+            write!(o, "\\x{b:02x}").unwrap();
+        }
+    }
+    o
 }
 
 pub fn json(img: &Image<'_>, file_len: usize) -> J {
