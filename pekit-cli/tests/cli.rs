@@ -89,10 +89,9 @@ fn file(name: &str, bytes: &[u8]) -> PathBuf {
     p
 }
 
-#[test]
-fn the_comparison_matches_then_mismatches_when_the_image_changes() {
-    // Learn the computed digest from an image that carries a placeholder, then embed it.
-    let probe = file("probe.efi", &image(Some(&[0; 32]), 0x90));
+/// The digest of `image(_, 0x90)`, learnt from an image that carries a placeholder.
+fn computed_digest(name: &str) -> [u8; 32] {
+    let probe = file(name, &image(Some(&[0; 32]), 0x90));
     let (code, out, _) = run(&["digest", probe.to_str().unwrap()]);
     assert_eq!(code, 3, "{out}");
     let hex = out
@@ -106,6 +105,13 @@ fn the_comparison_matches_then_mismatches_when_the_image_changes() {
     for (i, b) in d.iter_mut().enumerate() {
         *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
     }
+    let _ = std::fs::remove_file(probe);
+    d
+}
+
+#[test]
+fn the_comparison_matches_then_mismatches_when_the_image_changes() {
+    let d = computed_digest("probe.efi");
     let good = file("good.efi", &image(Some(&d), 0x90));
     let (code, out, _) = run(&["digest", "--json", good.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}");
@@ -118,7 +124,7 @@ fn the_comparison_matches_then_mismatches_when_the_image_changes() {
     let (code, out, _) = run(&["digest", changed.to_str().unwrap()]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("MISMATCH"));
-    for p in [probe, good, changed] {
+    for p in [good, changed] {
         let _ = std::fs::remove_file(p);
     }
 }
@@ -193,4 +199,74 @@ fn hostile_and_missing_input_is_an_error_not_a_panic() {
     assert_eq!(run(&["frobnicate", "x"]).0, 2);
     assert_eq!(run(&["digest", "--trailing", "maybe", "x"]).0, 2);
     assert_eq!(run(&["--help"]).0, 0);
+}
+
+#[test]
+fn survey_reports_each_mz_file_and_totals_without_recursing() {
+    let d = computed_digest("survey-probe.efi");
+    let dir = std::env::temp_dir().join(format!("pekit-cli-test-{}-survey", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let put = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).unwrap();
+    put("good.efi", &image(Some(&d), 0x90));
+    put("plain.efi", &image(None, 0x90));
+    put("broken\u{7f}.efi", b"MZ truncated");
+    put("notes.txt", b"not a PE file");
+    put("empty", b"");
+    put("sub/nested.efi", &image(Some(&d), 0x91));
+    let path = dir.to_str().unwrap();
+
+    let (code, out, err) = run(&["survey", path]);
+    assert_eq!(code, 0, "{out}{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 5, "{out}");
+    assert!(
+        lines[0].starts_with("broken?.efi: error: not a readable PE image"),
+        "{out}"
+    );
+    assert!(
+        lines[1].starts_with("good.efi: 0x8664")
+            && lines[1].contains("PE32+, subsystem 10 EFI_APPLICATION, signed, sha256 MATCH"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("plain.efi:") && lines[2].ends_with(", unsigned"),
+        "{out}"
+    );
+    assert_eq!(
+        lines[3],
+        "total 3 MZ files, match 1, mismatch 0, unsupported-algorithm 0, no-digest-found 0, unsigned 1, error 1"
+    );
+    assert!(lines[4].contains("NOT verified"), "{out}");
+
+    put("changed.efi", &image(Some(&d), 0x91));
+    let (code, out, _) = run(&["survey", "--json", path]);
+    assert_eq!(code, 3, "{out}");
+    for want in [
+        "\"name\": \"changed.efi\"",
+        "\"name\": \"broken\\u007f.efi\"",
+        "\"outcome\": \"mismatch\"",
+        "\"algorithm\": \"sha256\"",
+        "\"signature_verified\": false",
+        "\"match\": 1,",
+        "\"mismatch\": 1,",
+        "\"unsigned\": 1,",
+        "\"error\": 1\n",
+        "\"files_listed\": 4",
+        "\"truncated\": false",
+        "NOT verified",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(
+        !out.contains("nested") && !out.contains("notes.txt"),
+        "{out}"
+    );
+    assert_eq!(run(&["survey", path]).0, 3);
+
+    let not_a_dir = dir.join("good.efi");
+    assert_eq!(run(&["survey", not_a_dir.to_str().unwrap()]).0, 1);
+    assert_eq!(run(&["survey", "/no/such/directory"]).0, 1);
+    assert_eq!(run(&["survey"]).0, 2);
+    assert_eq!(run(&["survey", "--trailing", "skip", path]).0, 2);
+    let _ = std::fs::remove_dir_all(&dir);
 }
