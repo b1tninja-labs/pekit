@@ -66,6 +66,10 @@ const NESTED_SIGNATURE: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02
 pub const MAX_NESTED: usize = 8;
 pub const MAX_NESTED_LEVEL: u8 = 2;
 
+/// id-signedData, 1.2.840.113549.1.7.2 (RFC 5652 section 5.1), as OID content bytes: the content type of the outer
+/// `ContentInfo` of every signature blob.
+const ID_SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+
 const SEQUENCE: u8 = 0x30;
 const SET: u8 = 0x31;
 const EXPLICIT_1: u8 = 0xa1;
@@ -165,7 +169,11 @@ pub fn nested_signatures(blob: &[u8]) -> (Vec<(u8, &[u8])>, bool) {
 /// `SignedData` blob, or `None` when the blob does not have that shape (tags and the content type are checked).
 pub fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let ci = open(blob, SEQUENCE, 0)?; // ContentInfo
-    let sd = open(nth(&children(ci, 1), 1, EXPLICIT_0)?, SEQUENCE, 1)?; // SignedData
+    let ci = children(ci, 1);
+    if nth(&ci, 0, OID)? != ID_SIGNED_DATA {
+        return None;
+    }
+    let sd = open(nth(&ci, 1, EXPLICIT_0)?, SEQUENCE, 1)?; // SignedData
     let encap = children(nth(&children(sd, 2), 2, SEQUENCE)?, 3); // encapContentInfo
     if nth(&encap, 0, OID)? != SPC_INDIRECT_DATA {
         return None;
@@ -217,9 +225,25 @@ mod tests {
             &[t(0x06, super::SPC_INDIRECT_DATA), t(0xa0, &spc)].concat(),
         );
         let sd = t(0x30, &[t(0x02, &[1]), t(0x31, &[]), encap].concat());
-        let ci = t(0x30, &[t(0x06, &[1]), t(0xa0, &sd)].concat());
+        let ci = t(
+            0x30,
+            &[t(0x06, super::ID_SIGNED_DATA), t(0xa0, &sd)].concat(),
+        );
         let (oid, d) = signed_digest(&ci).unwrap();
         assert_eq!(oid, [0x2b, 0x0e, 0x03, 0x02, 0x1a]);
         assert_eq!(d, [7; 20]);
+        // The same blob under another outer content type is not a SignedData.
+        let other = t(
+            0x30,
+            &[
+                t(
+                    0x06,
+                    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01],
+                ),
+                t(0xa0, &sd),
+            ]
+            .concat(),
+        );
+        assert!(signed_digest(&other).is_none());
     }
 }

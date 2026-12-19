@@ -11,7 +11,7 @@
 - Companion crates in the repository, not published: `pekit-allocprobe` (counting-allocator proof) and `pekit-cli` (the `pekit` command: `inspect`, `digest` and `survey` over one directory, text or JSON).
 - `pekit digest` also compares SHA-384 and SHA-512 signature digests (std-only code, tested against the FIPS 180 vectors and
   synthetic images; no real SHA-384 or SHA-512 signed file has been measured).
-- `pekit digest` reports a match only when every PKCS #7 entry matches, checks the blob's tags and content type, and lists
+- `pekit digest` reports a match only when every PKCS #7 entry matches, checks the blob's tags and both content types (SignedData and SpcIndirectData), and lists
   what a match does not cover. A certificate table placed between sections is left out of the digest.
 - Section raw ranges that overlap the headers or each other are reported as violations, not refused; the digest takes each
   byte once (UPX-packed and NSIS files signed for Windows do this).

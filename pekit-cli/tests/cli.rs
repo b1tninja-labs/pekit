@@ -79,7 +79,9 @@ fn blob_with(digest: &[u8], nested: &[Vec<u8>]) -> Vec<u8> {
         sd.extend(tlv(0x31, &tlv(0x30, &signer)));
     }
     let sd = tlv(0x30, &sd);
-    tlv(0x30, &[tlv(0x06, &[1]), tlv(0xa0, &sd)].concat())
+    // id-signedData, 1.2.840.113549.1.7.2 (RFC 5652 section 5.1).
+    let signed_data = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+    tlv(0x30, &[tlv(0x06, &signed_data), tlv(0xa0, &sd)].concat())
 }
 
 /// A small PE32+ with one section and, when `digest` is given, a certificate table holding `blob(digest)`.
