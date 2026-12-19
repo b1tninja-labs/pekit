@@ -15,6 +15,9 @@
   what a match does not cover. A certificate table placed between sections is left out of the digest.
 - Section raw ranges that overlap the headers or each other are reported as violations, not refused; the digest takes each
   byte once (UPX-packed and NSIS files signed for Windows do this).
+- A certificate directory entry that lies outside the file or overlaps the headers or a section (stale entries in unsigned
+  files) is reported as a violation (`CertificateTableOutOfRange`, `CertificateTableOverlapsImage`), not refused; the image
+  has no certificate table and the digest excludes nothing for it. `pekit inspect` lists the violation.
 - `pekit digest` also compares the signatures nested in an entry (unsigned attribute 1.3.6.1.4.1.311.2.4.1 of the first
   `SignerInfo`; at most 8, two levels) and MD5 digests (RFC 1321 vectors). A nested mismatch makes the file a mismatch; an
   unreadable nested signature never downgrades a primary match. `survey` counts nested comparisons apart.

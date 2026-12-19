@@ -65,6 +65,13 @@ pub enum Violation {
     /// Two sections' raw ranges overlap (NSIS uninstallers signed for Windows do this). The digest hashes each
     /// byte once. Reported by [`Image::parse`](crate::Image::parse).
     SectionsOverlap,
+    /// The certificate directory entry is non-zero but its range lies outside the file (a stale entry, as in
+    /// unsigned files whose signature was stripped). [`Image::certificates`](crate::Image::certificates) returns
+    /// no table and the digest excludes nothing for it. Reported by [`Image::parse`](crate::Image::parse).
+    CertificateTableOutOfRange,
+    /// The certificate directory entry's range overlaps the headers or a section's raw data (`cert.placement`).
+    /// Handled like [`Violation::CertificateTableOutOfRange`]: no table is returned.
+    CertificateTableOverlapsImage,
 }
 
 /// One data directory entry: a virtual address (a file offset for the certificate table, P14)

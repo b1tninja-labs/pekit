@@ -623,29 +623,83 @@ fn real_signed_binaries_match_their_signed_digest() {
 }
 
 #[test]
-fn a_certificate_table_inside_a_section_or_the_headers_is_refused_by_image_parse() {
-    // A well-formed table that sits inside a section's raw data: the walk succeeds, the
-    // placement rule (cert.placement) refuses it.
+fn a_certificate_table_inside_a_section_or_the_headers_is_reported_and_dropped() {
+    use pekit::header::Violation;
+    // A well-formed table that sits inside a section's raw data: the walk succeeds, the placement rule
+    // (cert.placement) drops it and reports it. The digest then excludes nothing for it.
     let mut data = sec(1, 8);
     data.extend_from_slice(&cert16());
     data.extend_from_slice(&sec(1, 8));
     let mut buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
     buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x208u32.to_le_bytes());
-    assert!(matches!(
-        Image::parse(&buf, &Limits::default()),
-        Err(Error::Invalid(_))
-    ));
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(img.certificates().is_none());
+    assert!(
+        img.headers()
+            .violations()
+            .contains(&Violation::CertificateTableOverlapsImage)
+    );
+    // Only the CheckSum field and the 8-byte directory entry are left out; the real table at the end is hashed.
+    assert_eq!(digest(&buf, Trailing::Hash).len(), buf.len() - 4 - 8);
     // The same table moved into the headers.
     let mut buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
     buf[0x1F0..0x200].copy_from_slice(&cert16());
     buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x1F0u32.to_le_bytes());
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(img.certificates().is_none());
+    assert!(
+        img.headers()
+            .violations()
+            .contains(&Violation::CertificateTableOverlapsImage)
+    );
+    assert_eq!(digest(&buf, Trailing::Hash).len(), buf.len() - 4 - 8);
+    // Control: the table at the end of the file parses, with no violation.
+    let buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(img.certificates().is_some());
+    assert!(
+        !img.headers()
+            .violations()
+            .contains(&Violation::CertificateTableOverlapsImage)
+    );
+}
+
+#[test]
+fn a_stale_certificate_entry_outside_the_file_is_reported_and_dropped() {
+    use pekit::header::Violation;
+    let s0 = sec(1, 0x20);
+    let mut buf = build(&[(0x200, 0x20, &s0)], &[], None);
+    let len = u32::try_from(buf.len()).unwrap();
+    // Starts inside the file, ends past it; and starts past the end; and a wrapping-sum offset.
+    for (at, size) in [
+        (len - 8, 0x20u32),
+        (len + 0x1000, 0x20),
+        (0xFFFF_FFF0, 0x20),
+    ] {
+        buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&at.to_le_bytes());
+        buf[CERT_ENTRY + 4..CERT_ENTRY + 8].copy_from_slice(&size.to_le_bytes());
+        let img = Image::parse(&buf, &Limits::default()).unwrap();
+        assert!(img.certificates().is_none(), "{at:#x}");
+        assert!(
+            img.headers()
+                .violations()
+                .contains(&Violation::CertificateTableOutOfRange)
+        );
+        // Nothing is excluded for the bogus range: the whole file but CheckSum and the entry.
+        assert_eq!(digest(&buf, Trailing::Hash).len(), buf.len() - 4 - 8);
+        assert!(
+            img.hash_ranges(Trailing::Hash)
+                .unwrap()
+                .iter()
+                .all(|r| r.range.end <= buf.len() as u64)
+        );
+    }
+    // A size over the cap is still refused, not downgraded to a violation.
+    buf[CERT_ENTRY + 4..CERT_ENTRY + 8].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(matches!(
         Image::parse(&buf, &Limits::default()),
-        Err(Error::Invalid(_))
+        Err(Error::Limit(_))
     ));
-    // Control: the table at the end of the file parses.
-    let buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
-    assert!(Image::parse(&buf, &Limits::default()).is_ok());
 }
 
 #[test]
