@@ -82,6 +82,12 @@ tag. `.github/workflows/release.yml` runs the checks of `ci` for all three crate
 approval, takes a short-lived token from `rust-lang/crates-io-auth-action` and publishes `pekit`, then `pekit-cli`. A
 published version cannot be deleted, only yanked. No `v*` tag has been pushed.
 
+## The tag must be on `main`
+
+The `verify` job fails unless the tagged commit is an ancestor of `origin/main` (full-depth checkout, then
+`git merge-base --is-ancestor`), so a tag on a side branch or an unreviewed commit cannot reach the `publish` job. The
+`release` environment's reviewers remain the second gate. Not run yet.
+
 ## Pinned actions
 
 Pins are copied from `rdpkit`'s workflow: `actions/checkout` v6 (`d23441a4...`), `dtolnay/rust-toolchain` stable
