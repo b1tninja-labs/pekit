@@ -5,14 +5,25 @@ use pekit::Image;
 use pekit::digest::Trailing;
 
 use crate::json::{J, hex};
-use crate::{ber, sha1::Sha1, sha256::Sha256, sha512::Sha512};
+use crate::{ber, md5::Md5, sha1::Sha1, sha256::Sha256, sha512::Sha512};
 
 pub const NOTICE: &str = "digest comparison only: the PKCS #7 signature, the signer and the certificate chain are NOT verified";
 
+/// MD5, 1.2.840.113549.2.5 (docs/sources.md A4).
+const OID_MD5: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05];
 const OID_SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
 const OID_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
 const OID_SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
 const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
+
+/// A signature nested inside an entry's first `SignerInfo` (an unsigned attribute), compared like the primary one.
+pub struct Nested {
+    pub level: u8,
+    pub algorithm: Option<&'static str>,
+    pub signed: Option<Vec<u8>>,
+    pub computed: Option<Vec<u8>>,
+    pub outcome: &'static str,
+}
 
 pub struct Entry {
     pub entry_offset: u64,
@@ -20,6 +31,7 @@ pub struct Entry {
     pub signed: Option<Vec<u8>>,
     pub computed: Option<Vec<u8>>,
     pub outcome: &'static str,
+    pub nested: Vec<Nested>,
 }
 
 pub struct Report {
@@ -33,11 +45,16 @@ pub struct Report {
 }
 
 impl Report {
-    /// One word for the whole file. A match needs every PKCS #7 entry to match: an entry that cannot be compared
-    /// is never made up for by another one.
+    /// One word for the whole file. A match needs every PKCS #7 entry's primary signature to match: an entry that
+    /// cannot be compared is never made up for by another one. Nested signatures can only add a mismatch: one that
+    /// cannot be read or uses another algorithm is reported but does not downgrade a primary match.
     pub fn result(&self) -> &'static str {
         let has = |o: &str| self.entries.iter().any(|e| e.outcome == o);
-        if has("mismatch") {
+        let nested_mismatch = self
+            .entries
+            .iter()
+            .any(|e| e.nested.iter().any(|n| n.outcome == "mismatch"));
+        if has("mismatch") || nested_mismatch {
             "mismatch"
         } else if self.entries.is_empty() {
             "unsigned"
@@ -109,73 +126,145 @@ fn sha1_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
     Ok(h.finish())
 }
 
+fn md5_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
+    let mut h = Md5::new();
+    img.digest_update(t, |c| h.update(c))
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(h.finish())
+}
+
 fn sha512_of(img: &Image<'_>, t: Trailing, mut h: Sha512) -> Result<Vec<u8>, String> {
     img.digest_update(t, |c| h.update(c))
         .map_err(|e| format!("{e:?}"))?;
     Ok(h.finish())
 }
 
+/// The digests computed so far, each at most once and only when a signature names it.
+struct Cache {
+    sha256: Vec<u8>,
+    sha1: Option<Vec<u8>>,
+    sha384: Option<Vec<u8>>,
+    sha512: Option<Vec<u8>>,
+    md5: Option<Vec<u8>>,
+}
+
+/// What one signature's digest came to.
+struct Compared {
+    algorithm: Option<&'static str>,
+    signed: Option<Vec<u8>>,
+    computed: Option<Vec<u8>>,
+    outcome: &'static str,
+}
+
+/// Compare the digest found in one `SignedData` (`found`, from `ber::signed_digest`) with the image digest.
+fn compare(
+    img: &Image<'_>,
+    trailing: Trailing,
+    cache: &mut Cache,
+    found: Option<(Vec<u8>, Vec<u8>)>,
+) -> Result<Compared, String> {
+    let mut r = Compared {
+        algorithm: None,
+        signed: None,
+        computed: None,
+        outcome: "no-digest-found",
+    };
+    let Some((oid, signed)) = found else {
+        return Ok(r);
+    };
+    // Only a digest of a possible size is kept, so a huge OCTET STRING is never echoed.
+    let want = [
+        (OID_MD5, 16),
+        (OID_SHA1, 20),
+        (OID_SHA256, 32),
+        (OID_SHA384, 48),
+        (OID_SHA512, 64),
+    ]
+    .iter()
+    .find(|a| a.0 == oid)
+    .map(|a| a.1);
+    if want.map_or(signed.len() > 64, |n| signed.len() != n) {
+        return Ok(r);
+    }
+    r.signed = Some(signed);
+    if oid == OID_SHA256 {
+        r.algorithm = Some("sha256");
+        r.computed = Some(cache.sha256.clone());
+    } else if oid == OID_SHA1 {
+        r.algorithm = Some("sha1");
+        if cache.sha1.is_none() {
+            cache.sha1 = Some(sha1_of(img, trailing)?);
+        }
+        r.computed.clone_from(&cache.sha1);
+    } else if oid == OID_MD5 {
+        r.algorithm = Some("md5");
+        if cache.md5.is_none() {
+            cache.md5 = Some(md5_of(img, trailing)?);
+        }
+        r.computed.clone_from(&cache.md5);
+    } else if oid == OID_SHA384 {
+        r.algorithm = Some("sha384");
+        if cache.sha384.is_none() {
+            cache.sha384 = Some(sha512_of(img, trailing, Sha512::new_384())?);
+        }
+        r.computed.clone_from(&cache.sha384);
+    } else if oid == OID_SHA512 {
+        r.algorithm = Some("sha512");
+        if cache.sha512.is_none() {
+            cache.sha512 = Some(sha512_of(img, trailing, Sha512::new())?);
+        }
+        r.computed.clone_from(&cache.sha512);
+    } else {
+        r.outcome = "unsupported-algorithm";
+    }
+    if let Some(c) = &r.computed {
+        r.outcome = if Some(c) == r.signed.as_ref() {
+            "match"
+        } else {
+            "mismatch"
+        };
+    }
+    Ok(r)
+}
+
 pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
-    let sha256 = sha256_of(img, trailing)?;
-    // The others are computed once each, and only when an entry names them.
-    let (mut sha1, mut sha384, mut sha512) = (None, None, None);
+    let mut cache = Cache {
+        sha256: sha256_of(img, trailing)?,
+        sha1: None,
+        sha384: None,
+        sha512: None,
+        md5: None,
+    };
     let mut entries = Vec::new();
+    let mut warnings = warnings(img);
     if let Some(t) = img.certificates() {
         for e in t.entries().iter().filter(|e| e.is_pkcs_signed_data()) {
+            let c = compare(img, trailing, &mut cache, ber::signed_digest(e.blob()))?;
             let mut r = Entry {
                 entry_offset: e.entry_offset(),
-                algorithm: None,
-                signed: None,
-                computed: None,
-                outcome: "no-digest-found",
+                algorithm: c.algorithm,
+                signed: c.signed,
+                computed: c.computed,
+                outcome: c.outcome,
+                nested: Vec::new(),
             };
-            if let Some((oid, signed)) = ber::signed_digest(e.blob()) {
-                // Only a digest of a possible size is kept, so a huge OCTET STRING is never echoed.
-                let want = [
-                    (OID_SHA1, 20),
-                    (OID_SHA256, 32),
-                    (OID_SHA384, 48),
-                    (OID_SHA512, 64),
-                ]
-                .iter()
-                .find(|a| a.0 == oid)
-                .map(|a| a.1);
-                if want.map_or(signed.len() > 64, |n| signed.len() != n) {
-                    entries.push(r);
-                    continue;
-                }
-                r.signed = Some(signed);
-                if oid == OID_SHA256 {
-                    r.algorithm = Some("sha256");
-                    r.computed = Some(sha256.clone());
-                } else if oid == OID_SHA1 {
-                    r.algorithm = Some("sha1");
-                    if sha1.is_none() {
-                        sha1 = Some(sha1_of(img, trailing)?);
-                    }
-                    r.computed.clone_from(&sha1);
-                } else if oid == OID_SHA384 {
-                    r.algorithm = Some("sha384");
-                    if sha384.is_none() {
-                        sha384 = Some(sha512_of(img, trailing, Sha512::new_384())?);
-                    }
-                    r.computed.clone_from(&sha384);
-                } else if oid == OID_SHA512 {
-                    r.algorithm = Some("sha512");
-                    if sha512.is_none() {
-                        sha512 = Some(sha512_of(img, trailing, Sha512::new())?);
-                    }
-                    r.computed.clone_from(&sha512);
-                } else {
-                    r.outcome = "unsupported-algorithm";
-                }
-                if let Some(c) = &r.computed {
-                    r.outcome = if Some(c) == r.signed.as_ref() {
-                        "match"
-                    } else {
-                        "mismatch"
-                    };
-                }
+            let (found, cut) = ber::nested_signatures(e.blob());
+            for (level, ci) in found {
+                let c = compare(img, trailing, &mut cache, ber::signed_digest(ci))?;
+                r.nested.push(Nested {
+                    level,
+                    algorithm: c.algorithm,
+                    signed: c.signed,
+                    computed: c.computed,
+                    outcome: c.outcome,
+                });
+            }
+            if cut {
+                warnings.push(format!(
+                    "entry at {:#x}: more than {} nested signatures, the rest were not compared",
+                    r.entry_offset,
+                    ber::MAX_NESTED
+                ));
             }
             entries.push(r);
         }
@@ -184,9 +273,9 @@ pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
     Ok(Report {
         entries,
         trailing,
-        sha256,
+        sha256: cache.sha256,
         unhashed,
-        warnings: warnings(img),
+        warnings,
     })
 }
 
@@ -221,6 +310,33 @@ pub fn json(r: &Report) -> J {
                                 e.computed.as_deref().map_or(J::Null, |d| J::s(hex(d))),
                             ),
                             ("outcome", J::s(e.outcome)),
+                            (
+                                "nested_signatures",
+                                J::Arr(
+                                    e.nested
+                                        .iter()
+                                        .map(|n| {
+                                            J::Obj(vec![
+                                                ("level", J::Num(u64::from(n.level))),
+                                                ("algorithm", J::opt_s(n.algorithm)),
+                                                (
+                                                    "signed_digest",
+                                                    n.signed
+                                                        .as_deref()
+                                                        .map_or(J::Null, |d| J::s(hex(d))),
+                                                ),
+                                                (
+                                                    "computed_digest",
+                                                    n.computed
+                                                        .as_deref()
+                                                        .map_or(J::Null, |d| J::s(hex(d))),
+                                                ),
+                                                ("outcome", J::s(n.outcome)),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
                         ])
                     })
                     .collect(),
@@ -250,6 +366,16 @@ pub fn text(r: &Report) -> String {
             e.computed.as_deref().map_or("-".into(), hex),
             e.outcome.to_uppercase()
         ));
+        for n in &e.nested {
+            o.push_str(&format!(
+                "  nested signature, level {}: {} signed {} computed {} -> {}\n",
+                n.level,
+                n.algorithm.unwrap_or("(algorithm unknown or unsupported)"),
+                n.signed.as_deref().map_or("-".into(), hex),
+                n.computed.as_deref().map_or("-".into(), hex),
+                n.outcome.to_uppercase()
+            ));
+        }
     }
     if r.unhashed > 0 {
         o.push_str(&format!(

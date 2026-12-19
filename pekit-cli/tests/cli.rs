@@ -12,7 +12,14 @@ fn put32(v: &mut [u8], at: usize, x: u32) {
 }
 
 fn tlv(tag: u8, c: &[u8]) -> Vec<u8> {
-    let mut v = vec![tag, u8::try_from(c.len()).unwrap()];
+    let mut v = vec![tag];
+    match c.len() {
+        n if n < 0x80 => v.push(u8::try_from(n).unwrap()),
+        n => {
+            v.push(0x82);
+            v.extend_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+        }
+    }
     v.extend_from_slice(c);
     v
 }
@@ -20,24 +27,68 @@ fn tlv(tag: u8, c: &[u8]) -> Vec<u8> {
 /// A `ContentInfo` shaped like Authenticode's, carrying `digest` as the digest of `SpcIndirectDataContent`, of the
 /// algorithm its length gives: 32 bytes SHA-256, 48 SHA-384, 64 SHA-512.
 fn blob(digest: &[u8]) -> Vec<u8> {
-    let last = match digest.len() {
-        32 => 0x01,
-        48 => 0x02,
-        _ => 0x03,
+    blob_with(digest, &[])
+}
+
+/// `szOID_NESTED_SIGNATURE`, 1.3.6.1.4.1.311.2.4.1 (docs/sources.md, "Nested signatures").
+const NESTED_OID: [u8; 10] = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x04, 0x01];
+
+/// Like [`blob`], with a `SignerInfo` whose unsigned attributes hold one nested-signature attribute per element of
+/// `nested` (each a whole `ContentInfo`, or anything else to be unreadable). 16 bytes is MD5, 20 SHA-1.
+fn blob_with(digest: &[u8], nested: &[Vec<u8>]) -> Vec<u8> {
+    let oid: Vec<u8> = match digest.len() {
+        16 => vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05],
+        20 => vec![0x2b, 0x0e, 0x03, 0x02, 0x1a],
+        n => vec![
+            0x60,
+            0x86,
+            0x48,
+            0x01,
+            0x65,
+            0x03,
+            0x04,
+            0x02,
+            match n {
+                32 => 0x01,
+                48 => 0x02,
+                _ => 0x03,
+            },
+        ],
     };
-    let oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last];
     let alg = tlv(0x30, &[tlv(0x06, &oid), tlv(0x05, &[])].concat());
     let digest_info = tlv(0x30, &[alg, tlv(0x04, digest)].concat());
     let spc = tlv(0x30, &[tlv(0x30, &[]), digest_info].concat());
     // SPC_INDIRECT_DATA_OBJID, 1.3.6.1.4.1.311.2.1.4 (docs/sources.md A3).
     let content_type = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04];
     let encap = tlv(0x30, &[tlv(0x06, &content_type), tlv(0xa0, &spc)].concat());
-    let sd = tlv(0x30, &[tlv(0x02, &[1]), tlv(0x31, &[]), encap].concat());
+    let mut sd = [tlv(0x02, &[1]), tlv(0x31, &[]), encap].concat();
+    if !nested.is_empty() {
+        let attrs: Vec<u8> = nested
+            .iter()
+            .flat_map(|n| tlv(0x30, &[tlv(0x06, &NESTED_OID), tlv(0x31, n)].concat()))
+            .collect();
+        let signer = [
+            tlv(0x02, &[1]),
+            tlv(0x30, &[]),
+            tlv(0x30, &[]),
+            tlv(0x30, &[]),
+            tlv(0x04, &[0; 4]),
+            tlv(0xa1, &attrs),
+        ]
+        .concat();
+        sd.extend(tlv(0x31, &tlv(0x30, &signer)));
+    }
+    let sd = tlv(0x30, &sd);
     tlv(0x30, &[tlv(0x06, &[1]), tlv(0xa0, &sd)].concat())
 }
 
 /// A small PE32+ with one section and, when `digest` is given, a certificate table holding `blob(digest)`.
 fn image(digest: Option<&[u8]>, text_byte: u8) -> Vec<u8> {
+    image_of(digest.map(blob), text_byte)
+}
+
+/// The same image with `blob` itself as the table's one entry.
+fn image_of(blob: Option<Vec<u8>>, text_byte: u8) -> Vec<u8> {
     let mut v = vec![0u8; 0x200];
     v[0..2].copy_from_slice(b"MZ");
     put32(&mut v, 0x3c, 0x40);
@@ -57,8 +108,7 @@ fn image(digest: Option<&[u8]>, text_byte: u8) -> Vec<u8> {
     put32(&mut v, sec + 16, 0x20);
     put32(&mut v, sec + 20, 0x200);
     v.extend_from_slice(&[text_byte; 0x20]);
-    if let Some(d) = digest {
-        let mut b = blob(d);
+    if let Some(mut b) = blob {
         while (b.len() + 8) % 8 != 0 {
             b.push(0);
         }
@@ -260,7 +310,7 @@ fn survey_reports_each_mz_file_and_totals_without_recursing() {
         assert!(out.contains(want), "{want}: {out}");
     }
     assert!(
-        !out.contains("nested") && !out.contains("notes.txt"),
+        !out.contains("nested.efi") && !out.contains("notes.txt"),
         "{out}"
     );
     assert_eq!(run(&["survey", path]).0, 3);
@@ -348,4 +398,118 @@ fn a_huge_digest_is_not_echoed_and_names_cannot_steer_the_terminal() {
     // `--` ends the options.
     assert_eq!(run(&["inspect", "--", path]).0, 0);
     let _ = std::fs::remove_file(p);
+}
+
+/// The digest `algorithm` (a `digest` entry label) computes over `image_of(_, 0x90)`, learnt with a placeholder.
+fn learn(len: usize, name: &str) -> Vec<u8> {
+    let probe = file(name, &image(Some(&vec![0; len]), 0x90));
+    let (_, out, _) = run(&["digest", probe.to_str().unwrap()]);
+    let _ = std::fs::remove_file(probe);
+    let hex = out
+        .split_once(" computed ")
+        .and_then(|(_, rest)| rest.split_once(" -> "))
+        .unwrap()
+        .0;
+    assert_eq!(hex.len(), 2 * len, "{out}");
+    (0..len)
+        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn nested_signatures_are_compared_and_a_nested_mismatch_is_a_mismatch() {
+    let d256 = computed_digest("nested-probe.efi");
+    let md5 = learn(16, "nested-md5.efi");
+    let sha1 = learn(20, "nested-sha1.efi");
+    // MD5 primary with a nested SHA-256, as on the Office file the measurement found: both match.
+    let good = file(
+        "nested-good.efi",
+        &image_of(Some(blob_with(&md5, &[blob(&d256)])), 0x90),
+    );
+    let (code, out, _) = run(&["digest", good.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(": md5 signed ")
+            && out.contains("nested signature, level 1: sha256 signed")
+            && out.contains("result: MATCH"),
+        "{out}"
+    );
+    let (_, out, _) = run(&["digest", "--json", good.to_str().unwrap()]);
+    assert!(
+        out.contains("\"nested_signatures\": [") && out.contains("\"level\": 1"),
+        "{out}"
+    );
+    // A SHA-1 primary that matches and a nested SHA-256 that does not: the file mismatches.
+    let bad = file(
+        "nested-bad.efi",
+        &image_of(Some(blob_with(&sha1, &[blob(&[0x11; 32])])), 0x90),
+    );
+    let (code, out, _) = run(&["digest", bad.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("-> MATCH") && out.contains("-> MISMATCH") && out.contains("result: MISMATCH"),
+        "{out}"
+    );
+    let dir = std::env::temp_dir().join(format!("pekit-cli-test-{}-nested", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(&bad, dir.join("bad.efi")).unwrap();
+    let (code, out, _) = run(&["survey", dir.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("nested sha256 MISMATCH"), "{out}");
+    for p in [good, bad] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+#[test]
+fn an_unreadable_nested_signature_does_not_downgrade_a_primary_match() {
+    let d256 = computed_digest("nested-probe2.efi");
+    // The nested value is not a SignedData; the other one names an algorithm that is not compared.
+    let junk = tlv(0x30, &[tlv(0x02, &[1])].concat());
+    let p = file(
+        "nested-junk.efi",
+        &image_of(Some(blob_with(&d256, &[junk])), 0x90),
+    );
+    let (code, out, _) = run(&["digest", p.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("nested signature, level 1:") && out.contains("NO-DIGEST-FOUND"),
+        "{out}"
+    );
+    assert!(out.contains("result: MATCH"), "{out}");
+    let _ = std::fs::remove_file(p);
+}
+
+#[test]
+fn nested_signatures_are_capped_and_the_output_stays_ascii() {
+    let d256 = computed_digest("nested-probe3.efi");
+    let many: Vec<Vec<u8>> = (0..20).map(|_| blob(&d256)).collect();
+    let p = file(
+        "nested-many.efi",
+        &image_of(Some(blob_with(&d256, &many)), 0x90),
+    );
+    let (code, out, _) = run(&["digest", p.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.matches("nested signature, level").count(), 8, "{out}");
+    assert!(
+        out.contains("more than 8 nested signatures") && out.is_ascii(),
+        "{out}"
+    );
+    // A nested signature that itself nests: followed one level further, then no more.
+    let l3 = blob(&d256);
+    let l2 = blob_with(&d256, &[l3]);
+    let l1 = blob_with(&d256, &[l2]);
+    let q = file(
+        "nested-deep.efi",
+        &image_of(Some(blob_with(&d256, &[l1])), 0x90),
+    );
+    let (_, out, _) = run(&["digest", q.to_str().unwrap()]);
+    assert!(
+        out.contains("level 1:") && out.contains("level 2:") && !out.contains("level 3:"),
+        "{out}"
+    );
+    for f in [p, q] {
+        let _ = std::fs::remove_file(f);
+    }
 }

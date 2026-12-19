@@ -57,7 +57,18 @@ fn children(content: &[u8], depth: usize) -> Vec<(u8, &[u8])> {
 /// The content type of `SpcIndirectDataContent`, 1.3.6.1.4.1.311.2.1.4 (docs/sources.md A3), as OID content bytes.
 const SPC_INDIRECT_DATA: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04];
 
+/// `szOID_NESTED_SIGNATURE`, 1.3.6.1.4.1.311.2.4.1, the type of an unsigned attribute whose value is a whole second
+/// `ContentInfo` with its own `SignedData`. Not in the primarysource corpus: confirmed on real signed files
+/// (docs/sources.md, "Nested signatures").
+const NESTED_SIGNATURE: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x04, 0x01];
+
+/// The most nested signatures taken from one blob, and how many levels down they are followed.
+pub const MAX_NESTED: usize = 8;
+pub const MAX_NESTED_LEVEL: u8 = 2;
+
 const SEQUENCE: u8 = 0x30;
+const SET: u8 = 0x31;
+const EXPLICIT_1: u8 = 0xa1;
 const EXPLICIT_0: u8 = 0xa0;
 const OID: u8 = 0x06;
 const OCTET_STRING: u8 = 0x04;
@@ -75,6 +86,79 @@ fn open(buf: &[u8], tag: u8, depth: usize) -> Option<&[u8]> {
 /// The length of the outer element of a blob; anything after it is padding, or something that does not belong.
 pub fn element_len(blob: &[u8]) -> Option<usize> {
     tlv(blob, 0).map(|e| e.2)
+}
+
+/// Like [`children`], but each element is returned whole (header included), so it can be read again on its own.
+fn children_whole(content: &[u8], depth: usize) -> Vec<(u8, &[u8], &[u8])> {
+    let mut v = Vec::new();
+    let mut at = 0;
+    while at < content.len() && v.len() < MAX_CHILDREN {
+        let Some((t, c, n)) = tlv(&content[at..], depth) else {
+            break;
+        };
+        v.push((t, c, &content[at..at + n]));
+        at += n;
+    }
+    v
+}
+
+/// The whole `ContentInfo` elements that sit in `szOID_NESTED_SIGNATURE` attributes of the first `SignerInfo`'s
+/// unsigned attributes (RFC 5652 section 5.3 for the layout), without looking inside them. `None` when the blob does
+/// not have the shape of a `SignedData` with a `SignerInfo`; an empty list when it has no such attribute.
+fn nested_of(blob: &[u8]) -> Option<Vec<&[u8]>> {
+    let ci = open(blob, SEQUENCE, 0)?;
+    let sd = open(nth(&children(ci, 1), 1, EXPLICIT_0)?, SEQUENCE, 1)?;
+    let kids = children(sd, 2);
+    // signerInfos is the last SET after version, digestAlgorithms and encapContentInfo.
+    let signers = kids.iter().skip(3).rev().find(|k| k.0 == SET)?.1;
+    let signer = children(nth(&children(signers, 3), 0, SEQUENCE)?, 4);
+    let mut out = Vec::new();
+    let Some(attrs) = signer.iter().find(|k| k.0 == EXPLICIT_1) else {
+        return Some(out);
+    };
+    for a in children(attrs.1, 5) {
+        if a.0 != SEQUENCE {
+            continue;
+        }
+        let kv = children(a.1, 6);
+        if nth(&kv, 0, OID) != Some(NESTED_SIGNATURE) {
+            continue;
+        }
+        let Some(values) = nth(&kv, 1, SET) else {
+            continue;
+        };
+        for v in children_whole(values, 7) {
+            if v.0 == SEQUENCE {
+                out.push(v.2);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The nested signatures of a blob as (level, `ContentInfo` bytes), level 1 being those of the blob itself and level 2
+/// those of a level 1 signature. No deeper, and at most [`MAX_NESTED`] in all; the flag says the cap cut some off.
+pub fn nested_signatures(blob: &[u8]) -> (Vec<(u8, &[u8])>, bool) {
+    let mut out: Vec<(u8, &[u8])> = Vec::new();
+    let mut cut = false;
+    let mut next = 0;
+    let mut todo = vec![(0u8, blob)];
+    while let Some((level, b)) = todo.get(next).copied() {
+        next += 1;
+        if level >= MAX_NESTED_LEVEL {
+            continue;
+        }
+        let found = nested_of(b).unwrap_or_default();
+        for n in found {
+            if out.len() >= MAX_NESTED {
+                cut = true;
+                break;
+            }
+            out.push((level + 1, n));
+            todo.push((level + 1, n));
+        }
+    }
+    (out, cut)
 }
 
 /// The (digest algorithm OID content bytes, digest) of the `SpcIndirectDataContent` inside an Authenticode
@@ -97,7 +181,7 @@ pub fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::signed_digest;
+    use super::{nested_signatures, signed_digest};
 
     #[test]
     fn hostile_inputs_never_panic() {
@@ -111,6 +195,8 @@ mod tests {
         assert!(signed_digest(&v).is_none());
         assert!(signed_digest(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff, 0]).is_none());
         assert!(signed_digest(&[0x30, 0x89, 1, 2, 3, 4, 5, 6, 7, 8, 9]).is_none());
+        assert_eq!(nested_signatures(&v).0.len(), 0);
+        assert_eq!(nested_signatures(&[]).0.len(), 0);
     }
 
     #[test]
