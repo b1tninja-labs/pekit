@@ -8,7 +8,10 @@ rests on.
 
 ## How the corpus was reached
 
-- **Neither document is in the local corpus.** `openspecs` (70 documents) holds only protocol and file-format documents
+- **Update 2026-12-19: both documents and the UEFI specification are now in the `primarysource` corpus** (`msdocs:pe-format`,
+  `msdocs:authenticode-pe`, `uefi:uefi-2.11`); see "Re-checked against the corpus (2026-12-19)". The rest of this section
+  records how they were first read.
+- **Neither document was in the local corpus when M0 was written.** `openspecs` (70 documents) holds only protocol and file-format documents
   that carry an `[MS-*]` name; a search for `WIN_CERTIFICATE`, `Authenticode`, `IMAGE_FILE_HEADER` and "optional header
   data directory section table" returned only unrelated pages (MS-ERREF names Authenticode in an error text). A
   name and content grep of `D:\reference` (`openspecs`, `msos\extracted`, `ecma`, `c2sp`, `chm`, `datasets`) for
@@ -50,7 +53,7 @@ rests on.
 | Microsoft *PE Format* (learn.microsoft.com, 2026-09-10) | `pe.*`, `cert.*`, `digest.*` rows | **Read** via a fetch sub-agent: MS-DOS stub, signature, COFF file header, optional header (standard, Windows-specific, data directories), section table and data, attribute certificate table, Appendix A and the Certificate Data paragraph. Object-only material (COFF relocations, symbol table, archive and import library formats), `.edata`, `.idata`, `.pdata`, `.reloc`, `.tls`, load configuration, `.rsrc`, delay-load tables are on the page and **not used** (out of scope: pekit reads images, not objects) |
 | Microsoft *Windows Authenticode PE Signature Format* v1.0 (2008) | `digest.*`, `cert.*` rows | **Read in full as text** (figure not read). Predates SHA-256 in practice: names only SHA1 and MD5 |
 | MS-DTYP, MS-WCCE, other `[MS-*]` | none | not used |
-| UEFI specification (PE32+ image rules for `.efi`: subsystem use, the Machine values firmware accepts) | `efi.*` rows | **Not found** under `D:\reference` (not searched beyond the grep above). The PE page names the four EFI subsystem values, which is all M4 may state; what UEFI requires of an application is not stated by this crate |
+| UEFI specification (PE32+ image rules for `.efi`: subsystem use, the Machine values firmware accepts) | `efi.*` rows | **Not found** under `D:\reference` when M0 was written (not searched beyond the grep above); now in the corpus as `uefi:uefi-2.11`, see "Re-checked against the corpus (2026-12-19)". The PE page names the four EFI subsystem values, which is all M4 may state; what UEFI requires of an application is not stated by this crate |
 | RFC 5652, RFC 2315 | the SignedData in `bCertificate` | not read here; `signeddata` owns them |
 
 ## PE format page: facts read
@@ -130,7 +133,8 @@ Section names are the page's headings. "(derived)" marks a number that the page 
 
 ## Not found
 
-- The UEFI specification (what a conforming `.efi` application must look like; how firmware reads the PE signature).
+- The UEFI specification (what a conforming `.efi` application must look like; how firmware reads the PE signature): found
+  later, see "Re-checked against the corpus (2026-12-19)".
 - Any document of the PE *checksum* algorithm (how CheckSum is computed). The page says only where it is and when it is
   checked at load; the crate reads the field and never computes it.
 - A published test vector for the Authenticode hash. No Authenticode or PE vector exists in the corpus; every test image
@@ -175,7 +179,8 @@ What the code reads, and the choices made where the documents are silent or conf
   `Image::digest_update` (the digest as labelled ranges, streamed in chunks of at most `Limits::digest_chunk`).
 - P1: `e_lfanew` is read as 4 bytes; `MZ` is **not** required (the page never states the magic). Unverified.
 - P10: the sub-rule "if SectionAlignment is below the page size, FileAlignment must equal it" is not enforced (the page
-  size is not given as a number in the sources). FileAlignment must be a power of two in 512 to 65,536 and SectionAlignment
+  names 4 K for x86 and MIPS and 8 K for Itanium only under "Other Contents of the File", and no number for ARM64, x64 or
+  the rest; found 2026-12-19). FileAlignment must be a power of two in 512 to 65,536 and SectionAlignment
   at least FileAlignment; the other P10 rules are reported as violations, not errors.
 - Sections with SizeOfRawData zero are skipped by the digest and read no file bytes; their pointer is not checked.
 - C6 (settled by measurement, see "Real signed binaries"): A8 step 14's SUM_OF_BYTES_HASHED arithmetic does not reproduce real
@@ -259,8 +264,53 @@ directory entry. A separate Python `hashlib` pass over the signed files was the 
   signature). No SHA-384 or SHA-512 image digest anywhere, nested signatures included, so those stay unmeasured.
 - About 7,400 files carry nested signatures (inside the first blob, not as further table entries). Their digests matched in
   the Python check; the CLI compares only the primary one.
-- Machines, all matching: ARM64 365, ARMNT 42, IA64 2 (0x200, which `machine_name` does not name).
+- Machines, all matching: ARM64 365, ARMNT 42, IA64 2 (0x200).
 - C4: every signed file with a walkable table has it ending at the end of the file. That shows what signers write, not what
   Windows accepts elsewhere, so C4 stays unverified.
 - Re-checked with the hardened blob walk: 6,329 of the matched files (all 409 non-x86 ones and a random sample), all match with
   no warning.
+
+## Re-checked against the corpus (2026-12-19)
+
+A read-only check of the facts above against `msdocs:pe-format` (page version `ms.date` 2026-09-10, the same one recorded
+above), `msdocs:authenticode-pe` (the 2008 document, same sha256 prefix `8f918de1`) and `uefi:uefi-2.11`. Refs are the
+corpus's own; paraphrase only.
+
+- No wrong offset, size, value or section name in P3 to P12 or P15 to P17, and A1 to A12 match the 2008 text.
+- P13: the page's Data Directories table prints the offsets (Certificate Table at 128 for PE32 and 144 for PE32+, Export at
+  96 and 112, the last entry at 216 and 232); only the index 4 is still derived from the table's row order. UEFI §32.2.2
+  (`uefi:uefi-2.11§32.2.2`) calls the certificate list the fifth data directory entry, which settles index 4.
+- P18: the "very end of the image file" sentence is under "Other Contents of the File", not under the attribute certificate
+  table, and gives as its reason that the loader does not map these into memory.
+- P10, P15, P16: FileAlignment is "should be" a power of two in 512 to 64 K, and the raw-data size, pointer and line-number
+  fields of an uninitialised section are "should be zero", not "must". That fits reporting alignment as violations.
+- P5: every Machine value is printed, including IA64 0x200, ARM64EC 0xA641, ARM64X 0xA64E and the MIPS, Alpha, Power PC and
+  M32R values; `machine_name` names IA64 and ARM64EC already.
+- P11: subsystem values 10 to 13 and 16 are confirmed (EFI_APPLICATION, EFI_BOOT_SERVICE_DRIVER, EFI_RUNTIME_DRIVER,
+  EFI_ROM, Windows boot application), which matches the measured `.efi` files with subsystem 16.
+- P23 (Appendix A) is confirmed as recorded. It says nothing about the headers (C2), the bytes between sections (C6) or
+  overlapping sections, so C1, C2 and C6 stay settled by measurement only.
+- C3: the page says dwLength is the length of the finished WIN_CERTIFICATE including padding, and UEFI
+  (`uefi:uefi-2.11§32.2.4.1`) says it includes the header; only the 2008 "length of bCertificate" wording disagrees.
+
+UEFI 2.11 on images and signatures (what it says, and that it says no more):
+
+- §2.1.1 (`uefi:uefi-2.11§2.1.1`): subsystem constants 10, 11 and 12 only (not 13 or 16). Machine constants: IA32 0x14c, IA64
+  0x200, EBC 0xEBC, x64 0x8664, ARMTHUMB_MIXED 0x1C2, AARCH64 0xAA64, RISC-V 32/64/128 0x5032/0x5064/0x5128, LoongArch
+  32/64 0x6232/0x6264. ARM 0x1c0, ARMNT 0x1c4, ARM64EC and ARM64X are not UEFI machine types. A platform supports its
+  native type and EBC. It describes "a modified header signature" for UEFI images, which the measured `.efi` files do not
+  carry (they have `MZ` and `PE\0\0`), so this crate does not rely on that sentence. It says nothing about section
+  alignment, relocation types, required PE field values or the checksum.
+- §32.2.2: signatures are embedded; the certificate list is "normally" at the end of the file, which agrees with every
+  measured file but does not settle C4. §32.2.3 defers entirely to the Authenticode document's image hash (the 2008 steps),
+  so it does not settle C1 or C6 either. §32.2.4.1: the same WIN_CERTIFICATE layout, current revision 0x0200, type 2
+  PKCS #7 as in the Authenticode document, plus UEFI types 0x0EF0 and 0x0EF1 and "zero or more" entries.
+- §32.4.1.1: signature-database image hash types SHA-1, SHA-224, SHA-256, SHA-384 (48 bytes), SHA-512 (64 bytes) and SM3, so
+  firmware can match SHA-384 and SHA-512 image hashes; none occurs in the measured Windows files. §32.5.3.3: several
+  signatures may be present and one match in `db` is enough, so a table walk must not stop at the first entry.
+- Digest algorithm OIDs: SHA-256, SHA-384 and SHA-512 are 2.16.840.1.101.3.4.2.1, .2 and .3 (RFC 5754 §2.2 to §2.4), SHA-1
+  is 1.3.14.3.2.26 and MD5 is 1.2.840.113549.2.5 (the Authenticode document; RFC 3279 §2.2.1 for MD5), and
+  SPC_INDIRECT_DATA_OBJID is 1.3.6.1.4.1.311.2.1.4 (the Authenticode document); the CLI's constants match.
+- Still unavailable from any corpus: the nested-signature attribute OID and layout (the 2008 document allows one SignerInfo
+  and one unauthenticated attribute, the timestamp), the checksum algorithm, `ImageGetDigestStream`, and what Windows or
+  firmware accepts beyond the specifications.

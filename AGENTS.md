@@ -23,13 +23,13 @@ Run these from this directory; all four must pass before a change is done.
 
 ## Invariants
 
-1. **No layout, field value, number or section from memory.** The two documents are **not** in the local corpus
-   (`openspecs`, `D:\reference`); they were read from the web (`docs/sources.md`, "How the corpus was reached"): the
+1. **No layout, field value, number or section from memory.** The two documents were first read from the web, and are now in the
+   `primarysource` corpus (`msdocs:pe-format`, `msdocs:authenticode-pe`; `docs/sources.md`, "How the corpus was reached" and "Re-checked against the corpus"): the
    Microsoft PE format page, <https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>, and the Authenticode PE
    document, <https://download.microsoft.com/download/9/c/5/9c5b2167-8017-4bae-9fde-d599bac8184a/Authenticode_PE.docx>.
    Cite the fact number (`P7`, `A8`, ...) in the same change as the row that uses it. Anything marked unverified there
-   (C4, the certificate table not being last; SHA-384/512 digests) stays marked until a real signed file settles it. The UEFI specification is **not found**: state nothing about what
-   firmware requires.
+   (C4, the certificate table not being last; SHA-384/512 digests) stays marked until a real signed file settles it. UEFI 2.11 is in the corpus (`uefi:uefi-2.11`): state only what
+   it says (`docs/sources.md`); it says nothing about section alignment, relocation types or required PE field values.
 2. **Sans-I/O, no dependencies.** No `std::fs`, `std::net`, clock or randomness, no `unsafe` (the manifest's lint table
    forbids it), and no dependency without a stated licence reason. The digest function is caller-supplied; the crate names
    no hash algorithm.
