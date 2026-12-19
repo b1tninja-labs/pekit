@@ -32,6 +32,8 @@ pub struct Entry {
     pub computed: Option<Vec<u8>>,
     pub outcome: &'static str,
     pub nested: Vec<Nested>,
+    /// Informational only: never read by `result` or `exit_code`.
+    pub times: Option<ber::SignerTimes>,
 }
 
 pub struct Report {
@@ -247,6 +249,7 @@ pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
                 computed: c.computed,
                 outcome: c.outcome,
                 nested: Vec::new(),
+                times: ber::signer_times(e.blob()),
             };
             let (found, cut) = ber::nested_signatures(e.blob());
             for (level, ci) in found {
@@ -277,6 +280,52 @@ pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
         unhashed,
         warnings,
     })
+}
+
+/// The informational time fields of an entry. Claimed by the signer or a timestamp service, never verified, and never
+/// part of the result.
+fn times_json(t: Option<&ber::SignerTimes>) -> J {
+    let Some(t) = t else {
+        return J::Null;
+    };
+    J::Obj(vec![
+        ("verified", J::Bool(false)),
+        (
+            "signing_time",
+            t.signing_time.as_deref().map_or(J::Null, J::s),
+        ),
+        ("counter_signatures", J::Num(t.counter_signatures as u64)),
+        (
+            "counter_signature_time",
+            t.counter_signing_time.as_deref().map_or(J::Null, J::s),
+        ),
+        ("ms_timestamp_attribute", J::Bool(t.ms_timestamp_attribute)),
+    ])
+}
+
+/// One text line for the same fields, or `None` when the blob has no such shape or nothing to say.
+fn times_line(t: Option<&ber::SignerTimes>) -> Option<String> {
+    let t = t?;
+    let mut parts = Vec::new();
+    if let Some(s) = &t.signing_time {
+        parts.push(format!("signing time {s}"));
+    }
+    if t.counter_signatures > 0 {
+        parts.push(format!("{} counter-signature(s)", t.counter_signatures));
+    }
+    if let Some(s) = &t.counter_signing_time {
+        parts.push(format!("counter-signature time {s}"));
+    }
+    if t.ms_timestamp_attribute {
+        parts.push("Microsoft timestamp attribute present".to_string());
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "  informational, not verified: {}\n",
+        parts.join(", ")
+    ))
 }
 
 pub fn json(r: &Report) -> J {
@@ -310,6 +359,7 @@ pub fn json(r: &Report) -> J {
                                 e.computed.as_deref().map_or(J::Null, |d| J::s(hex(d))),
                             ),
                             ("outcome", J::s(e.outcome)),
+                            ("signer_times", times_json(e.times.as_ref())),
                             (
                                 "nested_signatures",
                                 J::Arr(
@@ -366,6 +416,9 @@ pub fn text(r: &Report) -> String {
             e.computed.as_deref().map_or("-".into(), hex),
             e.outcome.to_uppercase()
         ));
+        if let Some(l) = times_line(e.times.as_ref()) {
+            o.push_str(&l);
+        }
         for n in &e.nested {
             o.push_str(&format!(
                 "  nested signature, level {}: {} signed {} computed {} -> {}\n",

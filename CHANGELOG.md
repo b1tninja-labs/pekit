@@ -21,4 +21,7 @@
 - `pekit digest` also compares the signatures nested in an entry (unsigned attribute 1.3.6.1.4.1.311.2.4.1 of the first
   `SignerInfo`; at most 8, two levels) and MD5 digests (RFC 1321 vectors). A nested mismatch makes the file a mismatch; an
   unreadable nested signature never downgrades a primary match. `survey` counts nested comparisons apart.
+- `pekit digest` also reports, informationally, the signing time of the first `SignerInfo` (RFC 5652 section 11.3), the
+  counter-signature count and the first counter-signature's time (section 11.4) and the presence of the Microsoft timestamp
+  attribute (OID unverified, value not read). It never changes the result or the exit code; the signature is still not verified.
 - Open owner questions: licence of the Authenticode document (D5), input type (D4). See `ROADMAP.md`.
