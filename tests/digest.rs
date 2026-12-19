@@ -3,6 +3,7 @@
 //! stream handed to the update function: equality of streams is stricter than equality of any hash.
 
 use pekit::digest::{RangeKind, Trailing};
+use pekit::header::Violation;
 use pekit::{Error, Image, Limits};
 
 const E_LFANEW: usize = 0x40;
@@ -513,6 +514,8 @@ fn real_signed_binaries_match_their_signed_digest() {
     const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
     let (mut checked, mut unsigned, mut other_alg, mut refused, mut no_pkcs7) = (0, 0, 0, 0, 0);
     let mut not_pe = 0;
+    let mut stale_entry = 0;
+    let mut bad_stale = Vec::new();
     let (mut both, mut hash_only, mut skip_only, mut neither) = (0, 0, 0, 0);
     let mut bad = Vec::new();
     let mut names_neither = Vec::new();
@@ -544,6 +547,17 @@ fn real_signed_binaries_match_their_signed_digest() {
             }
         };
         let Some(table) = img.certificates() else {
+            if img.headers().violations().iter().any(|v| {
+                matches!(
+                    v,
+                    Violation::CertificateTableOutsideFile
+                        | Violation::CertificateTableMalformed
+                        | Violation::CertificateTableOverlapsImage
+                )
+            }) {
+                stale_entry += 1;
+                bad_stale.push(path.display().to_string());
+            }
             unsigned += 1;
             continue;
         };
@@ -597,6 +611,10 @@ fn real_signed_binaries_match_their_signed_digest() {
         "checked {checked}: both policies {both}, only Hash {hash_only}, only Skip {skip_only}, neither {neither}; \
          unsigned (no table) {unsigned}, no PKCS#7 entry {no_pkcs7}, other digest algorithm {other_alg}, refused {refused}, not PE {not_pe}"
     );
+    eprintln!("stale certificate directory entry (read, no table): {stale_entry}");
+    for n in bad_stale.iter().take(20) {
+        eprintln!("  stale: {n}");
+    }
     for n in names_hash_only.iter().take(10) {
         eprintln!("  only Hash (trailing data is hashed): {n}");
     }
@@ -622,30 +640,139 @@ fn real_signed_binaries_match_their_signed_digest() {
     assert_eq!(refused, 0, "a real file was refused");
 }
 
+/// Set the certificate directory entry (file offset, size) by hand.
+fn point_cert_entry(buf: &mut [u8], offset: u32, size: u32) {
+    buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&offset.to_le_bytes());
+    buf[CERT_ENTRY + 4..CERT_ENTRY + 8].copy_from_slice(&size.to_le_bytes());
+}
+
+fn violations(buf: &[u8]) -> Vec<Violation> {
+    Image::parse(buf, &Limits::default())
+        .unwrap()
+        .headers()
+        .violations()
+        .to_vec()
+}
+
+fn stale(v: &[Violation]) -> Vec<Violation> {
+    v.iter()
+        .copied()
+        .filter(|v| {
+            matches!(
+                v,
+                Violation::CertificateTableOutsideFile
+                    | Violation::CertificateTableMalformed
+                    | Violation::CertificateTableOverlapsImage
+            )
+        })
+        .collect()
+}
+
 #[test]
-fn a_certificate_table_inside_a_section_or_the_headers_is_refused_by_image_parse() {
-    // A well-formed table that sits inside a section's raw data: the walk succeeds, the
-    // placement rule (cert.placement) refuses it.
+fn a_certificate_table_inside_a_section_or_the_headers_is_reported_and_dropped() {
+    // A well-formed table that sits inside a section's raw data: the walk succeeds, the placement rule
+    // (cert.placement) drops it and says so; the image is still read (cert.stale).
     let mut data = sec(1, 8);
     data.extend_from_slice(&cert16());
     data.extend_from_slice(&sec(1, 8));
     let mut buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
-    buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x208u32.to_le_bytes());
-    assert!(matches!(
-        Image::parse(&buf, &Limits::default()),
-        Err(Error::Invalid(_))
-    ));
+    point_cert_entry(&mut buf, 0x208, 16);
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(img.certificates().is_none());
+    assert_eq!(
+        stale(img.headers().violations()),
+        [Violation::CertificateTableOverlapsImage]
+    );
+    assert_eq!(img.sections().len(), 1);
     // The same table moved into the headers.
     let mut buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
     buf[0x1F0..0x200].copy_from_slice(&cert16());
-    buf[CERT_ENTRY..CERT_ENTRY + 4].copy_from_slice(&0x1F0u32.to_le_bytes());
-    assert!(matches!(
-        Image::parse(&buf, &Limits::default()),
-        Err(Error::Invalid(_))
-    ));
-    // Control: the table at the end of the file parses.
+    point_cert_entry(&mut buf, 0x1F0, 16);
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(img.certificates().is_none());
+    assert_eq!(
+        stale(img.headers().violations()),
+        [Violation::CertificateTableOverlapsImage]
+    );
+    // Control: the table at the end of the file parses, with no stale violation.
     let buf = build(&[(0x200, 0x20, &data)], &[], Some(&cert16()));
-    assert!(Image::parse(&buf, &Limits::default()).is_ok());
+    let img = Image::parse(&buf, &Limits::default()).unwrap();
+    assert!(img.certificates().is_some());
+    assert_eq!(stale(img.headers().violations()).len(), 0);
+}
+
+#[test]
+fn a_certificate_entry_outside_the_file_is_reported_not_refused() {
+    let s0 = sec(1, 0x20);
+    let good = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
+    let len = u32::try_from(good.len()).unwrap();
+    // Offset past the end, size past the end, and an offset+size that would wrap a u32.
+    for (off, size) in [(len + 8, 16), (len - 16, 24), (u32::MAX - 7, 16)] {
+        let mut buf = good.clone();
+        point_cert_entry(&mut buf, off, size);
+        let img = Image::parse(&buf, &Limits::default()).unwrap();
+        assert!(img.certificates().is_none(), "({off:#x}, {size:#x})");
+        assert_eq!(
+            stale(img.headers().violations()),
+            [Violation::CertificateTableOutsideFile],
+            "({off:#x}, {size:#x})"
+        );
+    }
+}
+
+#[test]
+fn a_certificate_table_that_does_not_walk_is_reported_not_refused() {
+    let s0 = sec(1, 0x20);
+    // dwLength below the 8-byte header (7 here), and rounded lengths that do not sum to the directory Size.
+    let mut short = cert16();
+    short[0..4].copy_from_slice(&7u32.to_le_bytes());
+    let mut long = cert16();
+    long[0..4].copy_from_slice(&0x40u32.to_le_bytes());
+    for table in [short, long] {
+        let buf = build(&[(0x200, 0x20, &s0)], &[], Some(&table));
+        let img = Image::parse(&buf, &Limits::default()).unwrap();
+        assert!(img.certificates().is_none());
+        assert_eq!(
+            stale(img.headers().violations()),
+            [Violation::CertificateTableMalformed]
+        );
+    }
+}
+
+#[test]
+fn the_cap_on_the_certificate_table_stays_an_error() {
+    // A cap protects the reader, not the format: it is not downgraded to a violation.
+    let s0 = sec(1, 0x20);
+    let mut buf = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
+    let at = u32::try_from(buf.len() - 16).unwrap();
+    point_cert_entry(&mut buf, at, 16);
+    let limits = Limits {
+        max_certificate_table: 8,
+        ..Limits::default()
+    };
+    assert!(matches!(Image::parse(&buf, &limits), Err(Error::Limit(_))));
+}
+
+#[test]
+fn a_stale_entry_leaves_the_digest_with_only_the_entry_and_checksum_excluded() {
+    // No table was found, so no table bytes are excluded; the directory entry and CheckSum still are (A6).
+    let s0 = sec(1, 0x20);
+    let mut stale_buf = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
+    let len = u32::try_from(stale_buf.len()).unwrap();
+    point_cert_entry(&mut stale_buf, len, 16); // starts at the end of the file
+    let plain = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
+    let d_stale = digest(&stale_buf, Trailing::Hash);
+    let d_plain = digest(&plain, Trailing::Hash);
+    assert_eq!(d_stale.len(), d_plain.len() + 16);
+    assert!(d_stale.ends_with(&cert16()));
+}
+
+#[test]
+fn a_zero_size_with_a_non_zero_offset_is_no_table_and_not_stale() {
+    let s0 = sec(1, 0x20);
+    let mut buf = build(&[(0x200, 0x20, &s0)], &[], None);
+    point_cert_entry(&mut buf, 0x7FFF_0000, 0);
+    assert_eq!(stale(&violations(&buf)).len(), 0);
 }
 
 #[test]

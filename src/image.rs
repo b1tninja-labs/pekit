@@ -15,7 +15,9 @@ use crate::section::SectionTable;
 /// cross-structure rules: the whole header span must lie inside the buffer, no non-empty section
 /// raw range may overlap the headers or another section (`digest.overlap`, this crate's choice,
 /// neither document states it), and the certificate table must not overlap the headers or any
-/// section's raw data (`cert.placement`).
+/// section's raw data (`cert.placement`). A certificate directory entry that is stale (outside the file,
+/// not walkable, or overlapping the image) is reported as a [`Violation`] and the image has no table
+/// (`cert.stale`).
 #[derive(Debug, Clone)]
 pub struct Image<'a> {
     pub(crate) buf: &'a [u8],
@@ -31,7 +33,7 @@ impl<'a> Image<'a> {
     /// # Errors
     /// Any error of [`Headers::parse`], [`SectionTable::parse`] or
     /// [`CertificateTable::parse`]; [`Error::Truncated`] when `SizeOfHeaders` leaves the buffer;
-    /// [`Error::Invalid`] when the certificate table overlaps the headers or a section's raw data. Section raw
+    /// [`Error::Limit`] when the certificate table exceeds a cap. A stale certificate directory entry and section raw
     /// ranges that overlap the headers or each other are reported in [`Headers::violations`], not refused.
     pub fn parse(buf: &'a [u8], limits: &Limits) -> Result<Self> {
         let mut headers = Headers::parse(buf, limits)?;
@@ -62,13 +64,28 @@ impl<'a> Image<'a> {
         if sections.raw_overlap() {
             headers.report(Violation::SectionsOverlap);
         }
+        // A directory entry that does not lead to a usable table is reported and the table dropped: the headers and
+        // sections of such a file are still worth reading, and the digest then excludes only the entry itself. Only
+        // a cap (`Error::Limit`) stays an error, because it protects the reader, not the format.
         let certificates = match headers.certificate_directory() {
-            Some(d) => CertificateTable::parse(buf, d.virtual_address, d.size, limits)?,
+            Some(d) => match CertificateTable::parse(buf, d.virtual_address, d.size, limits) {
+                Ok(Some(t)) if t.check_placement(&forbidden).is_err() => {
+                    headers.report(Violation::CertificateTableOverlapsImage);
+                    None
+                }
+                Ok(t) => t,
+                Err(Error::Truncated) => {
+                    headers.report(Violation::CertificateTableOutsideFile);
+                    None
+                }
+                Err(e @ (Error::Limit(_) | Error::Unsupported(_))) => return Err(e),
+                Err(Error::Invalid(_)) => {
+                    headers.report(Violation::CertificateTableMalformed);
+                    None
+                }
+            },
             None => None,
         };
-        if let Some(t) = &certificates {
-            t.check_placement(&forbidden)?;
-        }
         Ok(Self {
             buf,
             limits: *limits,

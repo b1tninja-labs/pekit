@@ -65,6 +65,19 @@ pub enum Violation {
     /// Two sections' raw ranges overlap (NSIS uninstallers signed for Windows do this). The digest hashes each
     /// byte once. Reported by [`Image::parse`](crate::Image::parse).
     SectionsOverlap,
+    /// The certificate directory entry is non-zero but its range (a file offset and a size, P14) is not inside the
+    /// file. Seen in signed-looking files Windows reports as not signed (`docs/sources.md`, "Signed files outside
+    /// the Windows directories"). The image is read without a certificate table. Reported by
+    /// [`Image::parse`](crate::Image::parse).
+    CertificateTableOutsideFile,
+    /// The certificate directory entry locates bytes inside the file, but they do not walk as `WIN_CERTIFICATE`
+    /// entries: an entry shorter than its 8-byte header, or rounded lengths that do not sum to the directory Size
+    /// (P22). The image is read without a certificate table. Reported by [`Image::parse`](crate::Image::parse).
+    CertificateTableMalformed,
+    /// The certificate directory entry locates a well-formed table that overlaps the headers or a section's raw
+    /// data, which P18 does not allow. The image is read without a certificate table, because the digest has no
+    /// defined exclusion for bytes that are also section data. Reported by [`Image::parse`](crate::Image::parse).
+    CertificateTableOverlapsImage,
 }
 
 /// One data directory entry: a virtual address (a file offset for the certificate table, P14)
