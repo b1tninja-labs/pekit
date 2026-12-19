@@ -165,6 +165,138 @@ pub fn nested_signatures(blob: &[u8]) -> (Vec<(u8, &[u8])>, bool) {
     (out, cut)
 }
 
+/// id-signingTime, 1.2.840.113549.1.9.5 (RFC 5652 section 11.3, a signed attribute), as OID content bytes.
+const SIGNING_TIME: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x05];
+/// id-countersignature, 1.2.840.113549.1.9.6 (RFC 5652 section 11.4, an unsigned attribute whose values are
+/// `SignerInfo`s; also docs/sources.md A4), as OID content bytes.
+const COUNTERSIGNATURE: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x06];
+/// 1.3.6.1.4.1.311.3.3.1, the unsigned attribute of a Microsoft RFC 3161 timestamp. **Unverified**: not in the
+/// primarysource corpus (docs/sources.md, "Signing time"); only its presence is noted and its value is never read.
+const MS_RFC3161_TIMESTAMP: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x03, 0x03, 0x01];
+
+const UTC_TIME: u8 = 0x17;
+const GENERALIZED_TIME: u8 = 0x18;
+
+/// What the first `SignerInfo` says about time. All of it is claimed by the signer or a timestamp service and none of
+/// it is verified.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SignerTimes {
+    /// The signing-time signed attribute as `YYYY-MM-DDTHH:MM:SSZ`; `None` when absent or not a well-formed time.
+    pub signing_time: Option<String>,
+    /// Values of countersignature attributes (at most [`MAX_CHILDREN`] counted per attribute).
+    pub counter_signatures: usize,
+    /// The signing time inside the first countersignature's own `SignerInfo`, in the same form.
+    pub counter_signing_time: Option<String>,
+    /// An unsigned attribute 1.3.6.1.4.1.311.3.3.1 is present (unverified OID, value not read).
+    pub ms_timestamp_attribute: bool,
+}
+
+/// `YYMMDDHHMMSSZ` (`UTCTime`, century by RFC 5652 section 11.3) or `YYYYMMDDHHMMSSZ` (`GeneralizedTime`) as ISO 8601.
+/// Anything else, including a date that cannot exist, is `None`.
+fn time_text(tag: u8, v: &[u8]) -> Option<String> {
+    let year_len = match (tag, v.len()) {
+        (UTC_TIME, 13) => 2,
+        (GENERALIZED_TIME, 15) => 4,
+        _ => return None,
+    };
+    if *v.last()? != b'Z' || !v[..v.len() - 1].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let num = |a: usize, n: usize| -> u32 {
+        v[a..a + n]
+            .iter()
+            .fold(0, |x, d| x * 10 + u32::from(d - b'0'))
+    };
+    let year = if year_len == 4 {
+        num(0, 4)
+    } else if num(0, 2) >= 50 {
+        1900 + num(0, 2)
+    } else {
+        2000 + num(0, 2)
+    };
+    let o = year_len;
+    let (mo, d, h, mi, s) = (
+        num(o, 2),
+        num(o + 2, 2),
+        num(o + 4, 2),
+        num(o + 6, 2),
+        num(o + 8, 2),
+    );
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 59 {
+        return None;
+    }
+    Some(format!("{year:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z"))
+}
+
+/// The children of the first `SignerInfo` of a `SignedData` blob (RFC 5652 section 5.3), or `None` when the blob has
+/// no such shape.
+fn first_signer(blob: &[u8]) -> Option<Vec<(u8, &[u8])>> {
+    let ci = open(blob, SEQUENCE, 0)?;
+    let sd = open(nth(&children(ci, 1), 1, EXPLICIT_0)?, SEQUENCE, 1)?;
+    let kids = children(sd, 2);
+    let signers = kids.iter().skip(3).rev().find(|k| k.0 == SET)?.1;
+    Some(children(nth(&children(signers, 3), 0, SEQUENCE)?, 4))
+}
+
+/// An attribute's type OID content bytes and its values (tag, content).
+type Attribute<'a> = (&'a [u8], Vec<(u8, &'a [u8])>);
+
+/// The attributes in the `[tag]` attribute set of a `SignerInfo`, as (type OID, first value) pairs with the value
+/// returned with its tag; `depth` is where the walk stands, so the caps hold.
+fn attributes<'a>(signer: &[(u8, &'a [u8])], set_tag: u8, depth: usize) -> Vec<Attribute<'a>> {
+    let mut out = Vec::new();
+    let Some(attrs) = signer.iter().find(|k| k.0 == set_tag) else {
+        return out;
+    };
+    for a in children(attrs.1, depth) {
+        if a.0 != SEQUENCE {
+            continue;
+        }
+        let kv = children(a.1, depth + 1);
+        let (Some(oid), Some(values)) = (nth(&kv, 0, OID), nth(&kv, 1, SET)) else {
+            continue;
+        };
+        out.push((oid, children(values, depth + 2)));
+    }
+    out
+}
+
+fn signing_time_of(signer: &[(u8, &[u8])], depth: usize) -> Option<String> {
+    attributes(signer, EXPLICIT_0, depth)
+        .into_iter()
+        .find(|a| a.0 == SIGNING_TIME)
+        .and_then(|a| a.1.first().and_then(|v| time_text(v.0, v.1)))
+}
+
+/// The time attributes of the first `SignerInfo` of `blob`. `None` when the blob does not have the shape of a
+/// `SignedData` with a `SignerInfo`. The same depth and child caps as the rest of this module apply; a
+/// countersignature's own `SignerInfo` is read from a fresh depth, one level only.
+pub fn signer_times(blob: &[u8]) -> Option<SignerTimes> {
+    let signer = first_signer(blob)?;
+    let mut t = SignerTimes {
+        signing_time: signing_time_of(&signer, 5),
+        ..SignerTimes::default()
+    };
+    for (oid, values) in attributes(&signer, EXPLICIT_1, 5) {
+        if oid == MS_RFC3161_TIMESTAMP {
+            t.ms_timestamp_attribute = true;
+        } else if oid == COUNTERSIGNATURE {
+            let infos: Vec<&[u8]> = values
+                .iter()
+                .filter(|v| v.0 == SEQUENCE)
+                .map(|v| v.1)
+                .collect();
+            if t.counter_signatures == 0 {
+                if let Some(first) = infos.first() {
+                    t.counter_signing_time = signing_time_of(&children(first, 1), 2);
+                }
+            }
+            t.counter_signatures += infos.len();
+        }
+    }
+    Some(t)
+}
+
 /// The (digest algorithm OID content bytes, digest) of the `SpcIndirectDataContent` inside an Authenticode
 /// `SignedData` blob, or `None` when the blob does not have that shape (tags and the content type are checked).
 pub fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -189,7 +321,7 @@ pub fn signed_digest(blob: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{nested_signatures, signed_digest};
+    use super::{SignerTimes, nested_signatures, signed_digest, signer_times, time_text};
 
     #[test]
     fn hostile_inputs_never_panic() {
@@ -205,6 +337,139 @@ mod tests {
         assert!(signed_digest(&[0x30, 0x89, 1, 2, 3, 4, 5, 6, 7, 8, 9]).is_none());
         assert_eq!(nested_signatures(&v).0.len(), 0);
         assert_eq!(nested_signatures(&[]).0.len(), 0);
+    }
+
+    fn t(tag: u8, c: &[u8]) -> Vec<u8> {
+        let n = c.len();
+        let mut v = if n < 0x80 {
+            vec![tag, u8::try_from(n).unwrap()]
+        } else {
+            vec![tag, 0x83]
+                .into_iter()
+                .chain(u32::try_from(n).unwrap().to_be_bytes()[1..].iter().copied())
+                .collect()
+        };
+        v.extend_from_slice(c);
+        v
+    }
+
+    const OID_TIME: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x05];
+    const OID_COUNTER: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x06];
+
+    fn attr(oid: &[u8], value: &[u8]) -> Vec<u8> {
+        t(0x30, &[t(0x06, oid), t(0x31, value)].concat())
+    }
+
+    /// A `SignerInfo` (without sid and algorithms' detail) with the given signed and unsigned attributes.
+    fn signer(signed: Option<Vec<u8>>, unsigned: Option<Vec<u8>>) -> Vec<u8> {
+        let mut c = vec![t(0x02, &[1]), t(0x30, &[]), t(0x30, &[])];
+        if let Some(a) = signed {
+            c.push(t(0xa0, &a));
+        }
+        c.push(t(0x30, &[]));
+        c.push(t(0x04, &[0]));
+        if let Some(a) = unsigned {
+            c.push(t(0xa1, &a));
+        }
+        t(0x30, &c.concat())
+    }
+
+    fn blob(signer: &[u8]) -> Vec<u8> {
+        let sd = t(
+            0x30,
+            &[t(0x02, &[1]), t(0x31, &[]), t(0x30, &[]), t(0x31, signer)].concat(),
+        );
+        t(
+            0x30,
+            &[t(0x06, super::ID_SIGNED_DATA), t(0xa0, &sd)].concat(),
+        )
+    }
+
+    #[test]
+    fn times_are_read_from_a_hand_built_blob() {
+        let counter = signer(Some(attr(&OID_TIME, &t(0x17, b"210304050607Z"))), None);
+        let s = signer(
+            Some(attr(&OID_TIME, &t(0x17, b"991231235959Z"))),
+            Some(
+                [
+                    attr(&OID_COUNTER, &[counter.clone(), counter].concat()),
+                    attr(super::MS_RFC3161_TIMESTAMP, &t(0x30, &[])),
+                ]
+                .concat(),
+            ),
+        );
+        let got = signer_times(&blob(&s)).unwrap();
+        assert_eq!(
+            got,
+            SignerTimes {
+                signing_time: Some("1999-12-31T23:59:59Z".into()),
+                counter_signatures: 2,
+                counter_signing_time: Some("2021-03-04T05:06:07Z".into()),
+                ms_timestamp_attribute: true,
+            }
+        );
+        // No attributes at all: a SignerInfo with nothing to report.
+        assert_eq!(
+            signer_times(&blob(&signer(None, None))).unwrap(),
+            SignerTimes::default()
+        );
+        // Not a SignedData with a SignerInfo.
+        assert!(signer_times(&[]).is_none());
+        assert!(signer_times(&t(0x30, &[])).is_none());
+    }
+
+    #[test]
+    fn time_text_rejects_what_is_not_a_time() {
+        assert_eq!(
+            time_text(0x17, b"490101000000Z").unwrap(),
+            "2049-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            time_text(0x17, b"500101000000Z").unwrap(),
+            "1950-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            time_text(0x18, b"20500101000000Z").unwrap(),
+            "2050-01-01T00:00:00Z"
+        );
+        for (tag, v) in [
+            (0x17, &b"2103040506Z"[..]), // no seconds
+            (0x17, b"210304050607+"),    // not Zulu
+            (0x17, b"211304050607Z"),    // month 13
+            (0x17, b"210304250607Z"),    // hour 25
+            (0x17, b"21030405060aZ"),    // not a digit
+            (0x18, b"210304050607Z"),    // wrong length for the tag
+            (0x04, b"210304050607Z"),    // wrong tag
+            (0x17, &[0xff; 13][..]),     // not ASCII
+        ] {
+            assert!(time_text(tag, v).is_none(), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_signing_time_in_the_unsigned_attributes_is_not_read() {
+        // RFC 5652 section 11.3: signing-time MUST NOT be an unsigned attribute.
+        let s = signer(None, Some(attr(&OID_TIME, &t(0x17, b"210304050607Z"))));
+        assert_eq!(signer_times(&blob(&s)).unwrap(), SignerTimes::default());
+    }
+
+    #[test]
+    fn hostile_time_attributes_never_panic() {
+        // A deep chain of nested indefinite lengths where the attributes should be.
+        let mut deep = vec![];
+        for _ in 0..100_000 {
+            deep.extend_from_slice(&[0x30, 0x80]);
+        }
+        let s = signer(Some(deep.clone()), Some(deep));
+        let _ = signer_times(&blob(&s));
+        // Far more countersignature values than the child cap: counted up to it only.
+        let many = vec![signer(None, None); 200].concat();
+        let s = signer(None, Some(attr(&OID_COUNTER, &many)));
+        assert_eq!(
+            signer_times(&blob(&s)).unwrap().counter_signatures,
+            super::MAX_CHILDREN
+        );
+        assert!(signer_times(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff]).is_none());
     }
 
     #[test]

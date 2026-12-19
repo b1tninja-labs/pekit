@@ -36,6 +36,10 @@ const NESTED_OID: [u8; 10] = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x
 /// Like [`blob`], with a `SignerInfo` whose unsigned attributes hold one nested-signature attribute per element of
 /// `nested` (each a whole `ContentInfo`, or anything else to be unreadable). 16 bytes is MD5, 20 SHA-1.
 fn blob_with(digest: &[u8], nested: &[Vec<u8>]) -> Vec<u8> {
+    blob_full(digest, nested, &[], &[])
+}
+/// `signed` and `unsigned` are extra attributes (whole `Attribute` elements) for the first `SignerInfo`.
+fn blob_full(digest: &[u8], nested: &[Vec<u8>], signed: &[u8], unsigned: &[u8]) -> Vec<u8> {
     let oid: Vec<u8> = match digest.len() {
         16 => vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05],
         20 => vec![0x2b, 0x0e, 0x03, 0x02, 0x1a],
@@ -62,21 +66,19 @@ fn blob_with(digest: &[u8], nested: &[Vec<u8>]) -> Vec<u8> {
     let content_type = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04];
     let encap = tlv(0x30, &[tlv(0x06, &content_type), tlv(0xa0, &spc)].concat());
     let mut sd = [tlv(0x02, &[1]), tlv(0x31, &[]), encap].concat();
-    if !nested.is_empty() {
-        let attrs: Vec<u8> = nested
+    if !nested.is_empty() || !signed.is_empty() || !unsigned.is_empty() {
+        let mut attrs: Vec<u8> = nested
             .iter()
             .flat_map(|n| tlv(0x30, &[tlv(0x06, &NESTED_OID), tlv(0x31, n)].concat()))
             .collect();
-        let signer = [
-            tlv(0x02, &[1]),
-            tlv(0x30, &[]),
-            tlv(0x30, &[]),
-            tlv(0x30, &[]),
-            tlv(0x04, &[0; 4]),
-            tlv(0xa1, &attrs),
-        ]
-        .concat();
-        sd.extend(tlv(0x31, &tlv(0x30, &signer)));
+        attrs.extend_from_slice(unsigned);
+        let mut si = vec![tlv(0x02, &[1]), tlv(0x30, &[]), tlv(0x30, &[])];
+        if !signed.is_empty() {
+            si.push(tlv(0xa0, signed));
+        }
+        si.extend([tlv(0x30, &[]), tlv(0x04, &[0; 4]), tlv(0xa1, &attrs)]);
+        let info = si.concat();
+        sd.extend(tlv(0x31, &tlv(0x30, &info)));
     }
     let sd = tlv(0x30, &sd);
     // id-signedData, 1.2.840.113549.1.7.2 (RFC 5652 section 5.1).
@@ -512,6 +514,92 @@ fn nested_signatures_are_capped_and_the_output_stays_ascii() {
         "{out}"
     );
     for f in [p, q] {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+#[test]
+fn signing_time_and_counter_signatures_are_reported_and_never_change_the_result() {
+    let d256 = computed_digest("times-probe.efi");
+    // PKCS #9 signingTime 1.2.840.113549.1.9.5 and counterSignature 1.2.840.113549.1.9.6 (RFC 5652 sections 11.3, 11.4).
+    let time = |utc: &[u8]| {
+        tlv(
+            0x30,
+            &[
+                tlv(
+                    0x06,
+                    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x05],
+                ),
+                tlv(0x31, &tlv(0x17, utc)),
+            ]
+            .concat(),
+        )
+    };
+    let counter_signer = tlv(
+        0x30,
+        &[
+            tlv(0x02, &[1]),
+            tlv(0x30, &[]),
+            tlv(0x30, &[]),
+            tlv(0xa0, &time(b"220102030405Z")),
+            tlv(0x30, &[]),
+            tlv(0x04, &[0]),
+        ]
+        .concat(),
+    );
+    let counter = tlv(
+        0x30,
+        &[
+            tlv(
+                0x06,
+                &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x06],
+            ),
+            tlv(0x31, &counter_signer),
+        ]
+        .concat(),
+    );
+    let good = file(
+        "times-good.efi",
+        &image_of(
+            Some(blob_full(&d256, &[], &time(b"210304050607Z"), &counter)),
+            0x90,
+        ),
+    );
+    let (code, out, _) = run(&["digest", good.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("informational, not verified: signing time 2021-03-04T05:06:07Z, 1 counter-signature(s), counter-signature time 2022-01-02T03:04:05Z")
+            && out.contains("result: MATCH"),
+        "{out}"
+    );
+    let (_, out, _) = run(&["digest", "--json", good.to_str().unwrap()]);
+    assert!(
+        out.contains("\"signing_time\": \"2021-03-04T05:06:07Z\"")
+            && out.contains("\"counter_signatures\": 1")
+            && out.contains("\"counter_signature_time\": \"2022-01-02T03:04:05Z\"")
+            && out.contains("\"verified\": false"),
+        "{out}"
+    );
+    // A malformed time is not shown, and a mismatching image stays a mismatch whatever the times say.
+    let bad = file(
+        "times-bad.efi",
+        &image_of(
+            Some(blob_full(
+                &[0x22; 32],
+                &[],
+                &time(b"211304050607Z"),
+                &counter,
+            )),
+            0x90,
+        ),
+    );
+    let (code, out, _) = run(&["digest", bad.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("result: MISMATCH") && !out.contains("signing time"),
+        "{out}"
+    );
+    for f in [good, bad] {
         let _ = std::fs::remove_file(f);
     }
 }

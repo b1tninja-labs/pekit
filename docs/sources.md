@@ -340,3 +340,33 @@ first bytes of the blob) found by walking `C:\Windows\System32`, `SysWOW64`, `Sy
 `WinSxS`, every one carrying at least one nested signature: 3,000 matched (exit 0). Primary algorithms: 2,818 SHA-256, 181
 SHA-1, 1 MD5. 3,438 nested signatures, all level 1, all SHA-256, all matched. No level 2 nested signature occurred, so
 that path is tested on synthetic blobs only.
+
+## Signing time and counter-signatures (2026-12-19)
+
+What the corpus gave (`primarysource rfc`, RFC 5652 from the local mirror) and what it did not:
+
+- **Signing time**: RFC 5652 section 11.3 (and the ASN.1 module, section 12.1): `id-signingTime` is 1.2.840.113549.1.9.5; the
+  value is a `Time` (UTCTime or GeneralizedTime), the attribute MUST be a **signed** attribute and MUST NOT be unsigned; UTCTime
+  carries seconds and `Z`, and YY of 50 or more means 19YY. `pekit` therefore reads it only from the first `SignerInfo`'s
+  `[0]` signed attributes, and shows a value that is not a well-formed time as absent. The section also says no requirement
+  is imposed on the correctness of the time: it is the signer's claim.
+- **Counter-signature**: RFC 5652 section 11.4: `id-countersignature` is 1.2.840.113549.1.9.6 (the same OID as A4); an unsigned
+  attribute whose values are `SignerInfo`s, one or more per attribute, and it may itself carry counter-signatures. `pekit`
+  counts the values (at most 64 per attribute, the walker's child cap) and reads the signing time inside the **first**
+  counter-signature's own `SignerInfo` only, one level, no deeper. That is the timestamp for an Authenticode PKCS #9
+  counter-signature (A4).
+- **1.3.6.1.4.1.311.3.3.1** (the Microsoft RFC 3161 timestamp attribute): **not in the corpus, unverified.** Only the presence
+  of an unsigned attribute with that OID is reported (`ms_timestamp_attribute`); its value is never read, so no
+  RFC 3161 time is shown. The meaning rests on the 2026-12-19 measurement above (1,026 files carried it) and on common
+  knowledge, not on a source.
+- The primarysource `oid` tool does not hold 1.2.840.113549.1.9.5 (`oid read` answers "unknown oid"); the RFC text is the source.
+
+`pekit digest` reports these per PKCS #7 entry (`signer_times` in JSON, one `informational, not verified` line in text). They
+never enter `result` or the exit code, and the signature is still not verified.
+
+Measurement with the release binary on the first 600 signed files found by walking `C:\Windows\System32` (a cap of the run,
+not a sample; 1,808 unsigned files met on the way): all 600 matched. **0** had a signing-time signed attribute on the first
+`SignerInfo` (Microsoft's own files carry their time in the timestamp, not there), **86** had a counter-signature attribute
+(PKCS #9, all 86 with a readable counter-signature time), **514** had the Microsoft timestamp attribute. The signing-time
+path is therefore tested on synthetic blobs only (`ber::tests`, `cli::signing_time_and_counter_signatures_...`); no real file
+with that attribute has been measured.
