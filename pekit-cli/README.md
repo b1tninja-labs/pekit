@@ -14,6 +14,11 @@ signature and for the signatures nested in it (at most 8, two levels; a nested m
 signature does not change a primary match). SHA-384 and SHA-512 are
 tested against the FIPS 180 vectors and synthetic images; no real SHA-384 or SHA-512 signed file has been measured.
 
+Files up to 512 MiB are read into memory. A larger file, up to 8 GiB, is streamed by `inspect` and `digest`: the first
+1 MiB (the headers and the section table), the certificate table (at most 64 MiB) and a 64 KiB chunk buffer are all that is
+in memory, and each algorithm a signature names is one more pass over the file. Over 8 GiB is refused, and `survey` still
+refuses a file over 512 MiB.
+
 `digest` is a digest comparison only: it does not verify the PKCS #7 signature, the signer or the certificate chain.
 Exit codes: 0 match (every PKCS #7 entry), 3 mismatch, 4 not comparable as a whole, 1 error, 2 usage. The digest never covers
 the checksum, the certificate directory entry or the certificate table. Full description: the `pekit` repository's

@@ -105,6 +105,35 @@ impl<'a> CertificateTable<'a> {
         size: u32,
         limits: &Limits,
     ) -> Result<Option<CertificateTable<'a>>> {
+        Self::parse_in(buf, 0, file_offset, size, limits)
+    }
+
+    /// [`CertificateTable::parse`] for a caller that holds only the table: `window` is exactly the `size` bytes that
+    /// start at `file_offset` in the file (the rest of the file is not in memory). Offsets in the entries are
+    /// still file offsets.
+    ///
+    /// # Errors
+    /// The errors of [`CertificateTable::parse`]; [`Error::Truncated`] when `window` is not `size` bytes long.
+    pub fn parse_window(
+        window: &'a [u8],
+        file_offset: u32,
+        size: u32,
+        limits: &Limits,
+    ) -> Result<Option<CertificateTable<'a>>> {
+        if size != 0 && window.len() as u64 != u64::from(size) {
+            return Err(Error::Truncated);
+        }
+        Self::parse_in(window, u64::from(file_offset), file_offset, size, limits)
+    }
+
+    /// Walk the table at `file_offset`; `buf[0]` is the file byte at `base` (0 when `buf` is the whole file).
+    fn parse_in(
+        buf: &'a [u8],
+        base: u64,
+        file_offset: u32,
+        size: u32,
+        limits: &Limits,
+    ) -> Result<Option<CertificateTable<'a>>> {
         if size == 0 {
             return Ok(None);
         }
@@ -114,7 +143,7 @@ impl<'a> CertificateTable<'a> {
         let start = u64::from(file_offset);
         let total = u64::from(size);
         // The whole table must lie inside the buffer before anything is walked or reserved.
-        bytes::slice(buf, start, total)?;
+        bytes::slice(buf, start - base, total)?;
 
         // Entries are at least 8 bytes each, so the count never exceeds size / 8; the cap bounds it too.
         let bound = (total / HEADER_LEN).min(u64::from(limits.max_certificate_entries));
@@ -130,7 +159,7 @@ impl<'a> CertificateTable<'a> {
                 return Err(Error::Limit("certificate entry count"));
             }
             let at = start + rel; // both are below 2^32 + 2^32, no overflow
-            let length = bytes::u32_at(buf, at)?;
+            let length = bytes::u32_at(buf, at - base)?;
             if u64::from(length) < HEADER_LEN {
                 return Err(Error::Invalid("certificate length below the 8-byte header"));
             }
@@ -140,9 +169,9 @@ impl<'a> CertificateTable<'a> {
             if step > total - rel {
                 return Err(Error::Invalid("certificate table size mismatch"));
             }
-            let revision = bytes::u16_at(buf, at + 4)?;
-            let certificate_type = bytes::u16_at(buf, at + 6)?;
-            let blob = bytes::slice(buf, at + HEADER_LEN, u64::from(length) - HEADER_LEN)?;
+            let revision = bytes::u16_at(buf, at - base + 4)?;
+            let certificate_type = bytes::u16_at(buf, at - base + 6)?;
+            let blob = bytes::slice(buf, at - base + HEADER_LEN, u64::from(length) - HEADER_LEN)?;
             entries.push(CertificateEntry {
                 revision,
                 certificate_type,

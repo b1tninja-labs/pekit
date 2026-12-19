@@ -160,7 +160,7 @@ The documents state few limits; the rest are this crate's, each named in `ROADMA
 
 | Input | Stated by the documents | Crate cap or rule |
 |---|---|---|
-| File size | none (PE32+ image "limited to 2 gigabytes" is the image size, P7) | Offsets and sizes are `u32` fields: arithmetic in `u64`, every range checked against the buffer length before use |
+| File size | none (PE32+ image "limited to 2 gigabytes" is the image size, P7) | Offsets and sizes are `u32` fields: arithmetic in `u64`, every range checked against the buffer length before use. The `pekit` command reads a file up to 512 MiB into memory and streams one up to 8 GiB (2^33: a `u32` pointer plus a `u32` size, P15), keeping only the first 1 MiB and the certificate table (64 MiB cap) in memory |
 | `e_lfanew` | none (a 4-byte value is assumed, P1) | Must leave room for the 4-byte signature, the 20-byte file header and `SizeOfOptionalHeader` inside the buffer |
 | NumberOfSections | loader limit 96 (P4) | Refuse above a cap (default 96, named constant); section table must lie inside the buffer; no allocation sized by the field before that check |
 | SizeOfOptionalHeader | "must be used to validate" (P7) | Must cover the 96 or 112 fixed bytes; directories count is `min(NumberOfRvaAndSizes, (SizeOfOptionalHeader - fixed) / 8)` and at most 16 are named |

@@ -122,11 +122,19 @@ impl Section {
     /// # Errors
     /// [`Error::Truncated`] when the range leaves the buffer.
     pub fn checked_raw_range(&self, buf_len: usize) -> Result<Range<u64>> {
+        self.checked_raw_range_in(buf_len as u64)
+    }
+
+    /// [`Section::checked_raw_range`] for a file of `file_len` bytes that is not held in memory.
+    ///
+    /// # Errors
+    /// [`Error::Truncated`] when the range leaves the file.
+    pub fn checked_raw_range_in(&self, file_len: u64) -> Result<Range<u64>> {
         let range = self.raw_range();
         if !self.reads_file_bytes() {
             return Ok(range);
         }
-        if range.end > buf_len as u64 {
+        if range.end > file_len {
             return Err(Error::Truncated);
         }
         Ok(range)

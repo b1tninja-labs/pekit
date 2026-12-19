@@ -9,7 +9,7 @@ use crate::header::{Headers, Violation};
 use crate::limits::Limits;
 use crate::section::SectionTable;
 
-/// A PE image borrowed from the caller's buffer.
+/// A PE image borrowed from the caller's buffer. For a file that is not held in memory see [`crate::layout::Layout`].
 ///
 /// `parse` reads the headers, the section table and the certificate table, then checks the
 /// cross-structure rules: the whole header span must lie inside the buffer, no non-empty section
@@ -23,6 +23,38 @@ pub struct Image<'a> {
     headers: Headers,
     sections: SectionTable,
     certificates: Option<CertificateTable<'a>>,
+}
+
+/// The cross-structure checks of [`Image::parse`], for a file of `file_len` bytes of which the first `head_len` are in
+/// memory (`head_len == file_len` for an image). Returns the ranges the certificate table must not overlap.
+pub(crate) fn cross_check(
+    headers: &mut Headers,
+    sections: &SectionTable,
+    head_len: u64,
+    file_len: u64,
+) -> Result<Vec<Range<u64>>> {
+    let header_span = 0..u64::from(headers.size_of_headers());
+    if header_span.end > head_len {
+        return Err(Error::Truncated);
+    }
+    let mut forbidden: Vec<Range<u64>> = Vec::with_capacity(sections.len() + 1);
+    forbidden.push(header_span.clone());
+    let mut inside_headers = false;
+    for s in sections.sections() {
+        if s.has_raw_data() {
+            let r = s.checked_raw_range_in(file_len)?;
+            inside_headers |= r.start < header_span.end;
+            forbidden.push(r);
+        }
+    }
+    // Both happen in files Windows accepts as signed (docs/sources.md), so they are reported, not refused.
+    if inside_headers {
+        headers.report(Violation::SectionOverlapsHeaders);
+    }
+    if sections.raw_overlap() {
+        headers.report(Violation::SectionsOverlap);
+    }
+    Ok(forbidden)
 }
 
 impl<'a> Image<'a> {
@@ -41,27 +73,7 @@ impl<'a> Image<'a> {
             headers.number_of_sections(),
             limits,
         )?;
-        let header_span = 0..u64::from(headers.size_of_headers());
-        if header_span.end > buf.len() as u64 {
-            return Err(Error::Truncated);
-        }
-        let mut forbidden: Vec<Range<u64>> = Vec::with_capacity(sections.len() + 1);
-        forbidden.push(header_span.clone());
-        let mut inside_headers = false;
-        for s in sections.sections() {
-            if s.has_raw_data() {
-                let r = s.checked_raw_range(buf.len())?;
-                inside_headers |= r.start < header_span.end;
-                forbidden.push(r);
-            }
-        }
-        // Both happen in files Windows accepts as signed (docs/sources.md), so they are reported, not refused.
-        if inside_headers {
-            headers.report(Violation::SectionOverlapsHeaders);
-        }
-        if sections.raw_overlap() {
-            headers.report(Violation::SectionsOverlap);
-        }
+        let forbidden = cross_check(&mut headers, &sections, buf.len() as u64, buf.len() as u64)?;
         let certificates = match headers.certificate_directory() {
             Some(d) => CertificateTable::parse(buf, d.virtual_address, d.size, limits)?,
             None => None,
