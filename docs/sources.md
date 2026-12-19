@@ -264,3 +264,29 @@ directory entry. A separate Python `hashlib` pass over the signed files was the 
   Windows accepts elsewhere, so C4 stays unverified.
 - Re-checked with the hardened blob walk: 6,329 of the matched files (all 409 non-x86 ones and a random sample), all match with
   no warning.
+
+## Nested signatures and MD5 (2026-12-19)
+
+What the corpus gave and what it did not:
+
+- **SignerInfo layout**: RFC 5652 section 5.3 (read through `rfc_read`): `SignerInfo` is version, sid, digestAlgorithm,
+  `[0]` signedAttrs optional, signatureAlgorithm, signature, `[1]` unsignedAttrs optional; an `Attribute` is `SEQUENCE
+  { attrType OID, attrValues SET OF }`. The walk uses exactly that: the last `SET` of the `SignedData` after
+  `encapContentInfo` is `signerInfos`, the first `SignerInfo`'s `[1]` holds the attributes.
+- **The nested-signature attribute OID, 1.3.6.1.4.1.311.2.4.1**: **not found in any corpus tool.** `msdocs_search` and
+  `openspecs_search` for `szOID_NESTED_SIGNATURE` and the OID returned nothing; the Authenticode PE document (A4) names only
+  the PKCS #9 counter-signature 1.2.840.113549.1.9.6 as an unsigned attribute. The value is therefore **measured on real
+  files**, not sourced: a scratch scan of `C:\Windows\System32` found the unsigned attribute 1.3.6.1.4.1.311.2.4.1 in 794
+  files (751 under a SHA-256 primary, 43 under SHA-1), beside 1.2.840.113549.1.9.6 (counter-signatures, 141 files) and
+  1.3.6.1.4.1.311.3.3.1 (1,026 files, the RFC 3161 timestamp kind, not read). In `EEINTL.DLL` (Office, MD5 primary) the
+  attribute's one value is a `ContentInfo` whose content type is 1.2.840.113549.1.7.2 (`signedData`), and it reproduces
+  like a primary signature.
+- **MD5**: OID 1.2.840.113549.2.5 from A4. The algorithm is original code from RFC 1321 section 3.4 (read through `rfc_read`);
+  the test suite is RFC 1321 appendix A.5 and a few lengths around the padding boundary were checked once against Python
+  `hashlib`.
+
+Measurement with the release binary, `pekit digest --json` on 3,000 files (the cap of the run, de-duplicated by size and
+first bytes of the blob) found by walking `C:\Windows\System32`, `SysWOW64`, `System32\drivers`, the Office `root` and
+`WinSxS`, every one carrying at least one nested signature: 3,000 matched (exit 0). Primary algorithms: 2,818 SHA-256, 181
+SHA-1, 1 MD5. 3,438 nested signatures, all level 1, all SHA-256, all matched. No level 2 nested signature occurred, so
+that path is tested on synthetic blobs only.

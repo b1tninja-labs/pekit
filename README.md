@@ -51,7 +51,11 @@ pekit survey  [--json] <dir>
   (offset, size, each entry and its signature blob extent), as text or JSON.
 - `digest` computes the Authenticode image digest and compares it with the digest recorded in each PKCS #7 entry. Exit
   code 0 is a match, 3 a mismatch, 4 a file that could not be compared as a whole, 1 an error, 2 a usage error. A match
-  needs every PKCS #7 entry to match; an entry that cannot be read is never made up for by another. `--trailing skip`
+  needs every PKCS #7 entry's primary signature to match; an entry that cannot be read is never made up for by another.
+  Signatures nested in an entry (a second `SignedData` in an unsigned attribute of the first `SignerInfo`, commonly SHA-256
+  inside SHA-1) are compared too and listed under the entry, at most 8 and two levels deep; a nested mismatch makes the file a
+  mismatch, while a nested signature that cannot be read or uses another algorithm is reported and never changes a primary
+  match. `--trailing skip`
   reports `partial-match` (exit 4) when it leaves bytes of the file out. Warnings name what a match does not cover.
 - `survey` runs the same comparison on every regular file directly in a directory that starts `MZ` (no recursion, links
   are not followed) and reports machine, format, subsystem, signed or not, and the outcome or parse error for each, then
@@ -64,8 +68,8 @@ and its output says so every time (`"signature_verified": false`). A match means
 the signature blob names, not that anyone trustworthy signed it. The digest never covers the checksum, the certificate
 directory entry or the certificate table, so those can differ between two files that both match.
 
-The hash functions are original, dependency-free code in the CLI crate (SHA-256; SHA-1 because older signatures name it;
-SHA-384 and SHA-512), tested against the published FIPS 180 vectors. SHA-384 and SHA-512 comparisons are tested against
+The hash functions are original, dependency-free code in the CLI crate (SHA-256; SHA-1 and MD5 because older signatures name them;
+SHA-384 and SHA-512), tested against the published FIPS 180 vectors (MD5: the RFC 1321 test suite and Python `hashlib`). SHA-384 and SHA-512 comparisons are tested against
 those vectors and synthetic images only: no real SHA-384 or SHA-512 signed file has been measured. The library names no
 algorithm.
 

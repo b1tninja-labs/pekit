@@ -16,6 +16,7 @@
 mod ber;
 mod inspect;
 mod json;
+mod md5;
 mod sha1;
 mod sha256;
 mod sha512;
@@ -42,9 +43,10 @@ usage:
   pekit --help | --version
 
 inspect  headers, machine, subsystem, sections, data directories and the certificate table.
-digest   computes the Authenticode image digest (SHA-256, or SHA-1, SHA-384 or SHA-512 when the signature names it)
-         and compares it with the digest recorded in each PKCS #7 entry. It does NOT verify the signature, the signer or the
-         chain.
+digest   computes the Authenticode image digest (SHA-256, or MD5, SHA-1, SHA-384 or SHA-512 when the signature names it)
+         and compares it with the digest recorded in each PKCS #7 entry and in the signatures nested in it (at most 8, two
+         levels). A nested mismatch is a mismatch; a nested signature that cannot be read does not change a primary match.
+         It does NOT verify the signature, the signer or the chain.
          Exit codes: 0 every entry matches, 3 mismatch, 4 not comparable as a whole, 1 error, 2 usage.
 survey   the same comparison for every MZ file directly in <dir> (no recursion, links not followed), with totals.
          Signatures are NOT verified. Exit codes: 0 no mismatch, 3 any mismatch, 1 directory unreadable, 2 usage.

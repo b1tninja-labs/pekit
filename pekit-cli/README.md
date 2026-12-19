@@ -9,7 +9,9 @@ pekit digest  [--json] [--trailing hash|skip] <file>
 pekit survey  [--json] <dir>
 ```
 
-`digest` compares SHA-1, SHA-256, SHA-384 and SHA-512 digests, as the signature names them. SHA-384 and SHA-512 are
+`digest` compares MD5, SHA-1, SHA-256, SHA-384 and SHA-512 digests, as the signature names them, for each entry's primary
+signature and for the signatures nested in it (at most 8, two levels; a nested mismatch is a mismatch, an unreadable nested
+signature does not change a primary match). SHA-384 and SHA-512 are
 tested against the FIPS 180 vectors and synthetic images; no real SHA-384 or SHA-512 signed file has been measured.
 
 `digest` is a digest comparison only: it does not verify the PKCS #7 signature, the signer or the certificate chain.

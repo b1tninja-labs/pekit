@@ -39,6 +39,8 @@ struct Comparison {
     algorithm: Option<&'static str>,
     outcome: &'static str,
     entries: u64,
+    /// True for a signature nested in an entry, counted apart from the primary ones.
+    nested: bool,
 }
 
 #[derive(Default)]
@@ -135,18 +137,22 @@ fn examine(dir: &Path, name: &OsString) -> Row {
         Ok(report) => {
             row.compared = Some(report.result());
             for e in &report.entries {
-                let same = row
-                    .comparisons
-                    .iter_mut()
-                    .find(|c| c.algorithm == e.algorithm && c.outcome == e.outcome);
-                if let Some(c) = same {
-                    c.entries += 1;
-                } else {
-                    row.comparisons.push(Comparison {
-                        algorithm: e.algorithm,
-                        outcome: e.outcome,
-                        entries: 1,
+                let all = std::iter::once((false, e.algorithm, e.outcome))
+                    .chain(e.nested.iter().map(|n| (true, n.algorithm, n.outcome)));
+                for (nested, algorithm, outcome) in all {
+                    let same = row.comparisons.iter_mut().find(|c| {
+                        c.nested == nested && c.algorithm == algorithm && c.outcome == outcome
                     });
+                    if let Some(c) = same {
+                        c.entries += 1;
+                    } else {
+                        row.comparisons.push(Comparison {
+                            algorithm,
+                            outcome,
+                            entries: 1,
+                            nested,
+                        });
+                    }
                 }
             }
         }
@@ -210,6 +216,7 @@ impl Survey {
                             .iter()
                             .map(|c| {
                                 J::Obj(vec![
+                                    ("nested", J::Bool(c.nested)),
                                     ("algorithm", J::opt_s(c.algorithm)),
                                     ("outcome", J::s(c.outcome)),
                                     ("entries", J::Num(c.entries)),
@@ -265,7 +272,8 @@ impl Survey {
             }
             for c in &r.comparisons {
                 o.push_str(&format!(
-                    ", {} {}",
+                    ", {}{} {}",
+                    if c.nested { "nested " } else { "" },
                     c.algorithm.unwrap_or("(algorithm unknown or unsupported)"),
                     c.outcome.to_uppercase()
                 ));
