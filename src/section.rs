@@ -114,6 +114,17 @@ impl Section {
         start..start + u64::from(self.size_of_raw_data)
     }
 
+    /// The bytes of the file that back this section's addresses: `SizeOfRawData`, cut to
+    /// `VirtualSize` when that is non-zero and smaller (the loader maps no more than that, P16).
+    #[must_use]
+    pub fn mapped_file_len(&self) -> u32 {
+        if self.virtual_size != 0 {
+            self.size_of_raw_data.min(self.virtual_size)
+        } else {
+            self.size_of_raw_data
+        }
+    }
+
     /// The raw range, checked against a buffer of `buf_len` bytes.
     ///
     /// A section with `SizeOfRawData` zero reads no file bytes, so its (empty) range is always
@@ -188,6 +199,32 @@ impl SectionTable {
     #[must_use]
     pub fn get(&self, i: usize) -> Option<&Section> {
         self.sections.get(i)
+    }
+
+    /// The file offset of the `len` bytes at relative virtual address `rva`, or `None`.
+    ///
+    /// `None` when `rva` lies in no section's file-backed range (zero fill and the gaps between
+    /// sections are not file bytes), when the `len` bytes cross the end of that section's
+    /// file-backed range, or when the resulting file range leaves a buffer of `file_len` bytes.
+    /// All arithmetic is checked; nothing is allocated. A zero `len` still needs `rva` inside a
+    /// section. Where sections overlap, the first one in table order that contains the range wins.
+    #[must_use]
+    pub fn rva_to_file_offset(&self, rva: u32, len: u32, file_len: usize) -> Option<u64> {
+        let end = u64::from(rva) + u64::from(len);
+        self.sections.iter().find_map(|s| {
+            let start = u64::from(s.virtual_address);
+            let backed = start + u64::from(s.mapped_file_len());
+            if s.has_raw_data()
+                && u64::from(rva) >= start
+                && u64::from(rva) < backed
+                && end <= backed
+            {
+                let off = u64::from(s.pointer_to_raw_data) + (u64::from(rva) - start);
+                (off + u64::from(len) <= file_len as u64).then_some(off)
+            } else {
+                None
+            }
+        })
     }
 
     /// Sections with `SizeOfRawData` not zero, sorted ascending by `PointerToRawData`. The sort

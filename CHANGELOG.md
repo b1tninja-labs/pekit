@@ -7,6 +7,7 @@
 - The certificate table: every `WIN_CERTIFICATE` entry with its blob, checked placement.
 - The Authenticode image digest as labelled byte ranges (`Image::digest_update`, `Image::hash_ranges`); the digest function
   is the caller's. Reproduces the signed digest of 2,208 signed Windows files and a Server 2025 boot manager.
+- `Headers::time_date_stamp()`, `SectionTable`/`Image::rva_to_file_offset` (RVA to file offset, bounded) and the debug directory (`Image::debug_directory`, `debug` module: 28-byte entries, `IMAGE_DEBUG_TYPE_*` constants, `Limits::max_debug_entries`). The data an entry points at is not parsed.
 - Subsystem and machine names for `.efi` applications.
 - Companion crates in the repository, not published: `pekit-allocprobe` (counting-allocator proof) and `pekit-cli` (the `pekit` command: `inspect`, `digest` and `survey` over one directory, text or JSON).
 - `pekit digest` also compares SHA-384 and SHA-512 signature digests (std-only code, tested against the FIPS 180 vectors and

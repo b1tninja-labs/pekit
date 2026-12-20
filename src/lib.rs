@@ -5,6 +5,7 @@ extern crate alloc;
 
 pub mod bytes;
 pub mod cert;
+pub mod debug;
 pub mod digest;
 pub mod error;
 pub mod header;

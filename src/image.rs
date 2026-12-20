@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::cert::CertificateTable;
+use crate::debug::{DEBUG_DIRECTORY_INDEX, DebugDirectory};
 use crate::error::{Error, Result};
 use crate::header::{Headers, Violation};
 use crate::limits::Limits;
@@ -110,6 +111,42 @@ impl<'a> Image<'a> {
     #[must_use]
     pub fn certificates(&self) -> Option<&CertificateTable<'a>> {
         self.certificates.as_ref()
+    }
+
+    /// The file offset of the `len` bytes at `rva`, through the section table; `None` when the RVA
+    /// is in no section or the range leaves the section or the file
+    /// ([`SectionTable::rva_to_file_offset`]).
+    #[must_use]
+    pub fn rva_to_file_offset(&self, rva: u32, len: u32) -> Option<u64> {
+        self.sections.rva_to_file_offset(rva, len, self.buf.len())
+    }
+
+    /// The debug directory (data directory 6), or `Ok(None)` when the image has no such entry or
+    /// its size is zero.
+    ///
+    /// The entry's address is an RVA, mapped to the file through the section table (P25). The
+    /// page allows a debug directory outside every section; such a directory is reported as
+    /// [`Error::Invalid`] here, as is one whose RVA is in no section.
+    ///
+    /// # Errors
+    /// [`Error::Limit`] above `Limits::max_debug_entries`; [`Error::Invalid`] when the RVA maps to
+    /// no file range.
+    pub fn debug_directory(&self) -> Result<Option<DebugDirectory<'a>>> {
+        let Some(d) = self.headers.directory(DEBUG_DIRECTORY_INDEX) else {
+            return Ok(None);
+        };
+        if d.size == 0 {
+            return Ok(None);
+        }
+        // Check the cap before mapping, so an oversized claim is a Limit error, not a range error.
+        let whole = (d.size / 28) * 28;
+        if u64::from(d.size / 28) > u64::from(self.limits.max_debug_entries) {
+            return Err(Error::Limit("debug directory entries above the cap"));
+        }
+        let off = self
+            .rva_to_file_offset(d.virtual_address, whole)
+            .ok_or(Error::Invalid("debug directory RVA maps to no file range"))?;
+        DebugDirectory::parse(self.buf, off, d.size, self.limits.max_debug_entries).map(Some)
     }
 
     /// The whole image as the caller gave it.

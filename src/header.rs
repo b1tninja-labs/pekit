@@ -90,6 +90,7 @@ pub struct Headers {
     lfanew: u64,
     machine: u16,
     number_of_sections: u16,
+    time_date_stamp: u32,
     size_of_optional_header: u16,
     characteristics: u16,
     plus: bool,
@@ -133,6 +134,7 @@ impl Headers {
         let coff = lfanew + SIGNATURE_LEN;
         let machine = bytes::u16_at(buf, coff)?;
         let number_of_sections = bytes::u16_at(buf, coff + 2)?;
+        let time_date_stamp = bytes::u32_at(buf, coff + 4)?;
         let size_of_optional_header = bytes::u16_at(buf, coff + 16)?;
         let characteristics = bytes::u16_at(buf, coff + 18)?;
         if number_of_sections > limits.max_sections {
@@ -222,6 +224,7 @@ impl Headers {
             lfanew,
             machine,
             number_of_sections,
+            time_date_stamp,
             size_of_optional_header,
             characteristics,
             plus,
@@ -278,6 +281,14 @@ impl Headers {
     #[must_use]
     pub fn characteristics(&self) -> u16 {
         self.characteristics
+    }
+
+    /// The raw TimeDateStamp of the COFF file header, offset 4 (P3): seconds since the Unix epoch
+    /// when the image was created, or, in a reproducible build, a value derived from a hash (P26).
+    /// Kept as the raw `u32`; the crate has no clock and does no date arithmetic.
+    #[must_use]
+    pub fn time_date_stamp(&self) -> u32 {
+        self.time_date_stamp
     }
 
     /// NumberOfSections from the COFF header (P3), already checked against the cap.

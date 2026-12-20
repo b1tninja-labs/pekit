@@ -14,6 +14,8 @@ pub struct Limits {
     pub max_certificate_table: u32,
     /// Largest chunk, in bytes, passed to a digest function (`digest.stream`).
     pub digest_chunk: usize,
+    /// Most debug directory entries accepted (`debug.entries`).
+    pub max_debug_entries: u32,
 }
 
 impl Limits {
@@ -25,6 +27,9 @@ impl Limits {
     pub const DEFAULT_MAX_CERTIFICATE_TABLE: u32 = 64 * 1024 * 1024;
     /// The default for [`Limits::digest_chunk`].
     pub const DEFAULT_DIGEST_CHUNK: usize = 64 * 1024;
+    /// The default for [`Limits::max_debug_entries`]. Real images carry a handful; this is the
+    /// crate's choice.
+    pub const DEFAULT_MAX_DEBUG_ENTRIES: u32 = 64;
 }
 
 impl Default for Limits {
@@ -34,6 +39,7 @@ impl Default for Limits {
             max_certificate_entries: Self::DEFAULT_MAX_CERTIFICATE_ENTRIES,
             max_certificate_table: Self::DEFAULT_MAX_CERTIFICATE_TABLE,
             digest_chunk: Self::DEFAULT_DIGEST_CHUNK,
+            max_debug_entries: Self::DEFAULT_MAX_DEBUG_ENTRIES,
         }
     }
 }
