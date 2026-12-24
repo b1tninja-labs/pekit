@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::cert::CertificateTable;
-use crate::debug::{DEBUG_DIRECTORY_INDEX, DebugDirectory};
+use crate::debug::{DEBUG_DIRECTORY_INDEX, DEBUG_ENTRY_SIZE, DebugDirectory};
 use crate::error::{Error, Result};
 use crate::header::{Headers, Violation};
 use crate::limits::Limits;
@@ -138,14 +138,17 @@ impl<'a> Image<'a> {
         let Some(d) = self.headers.directory(DEBUG_DIRECTORY_INDEX) else {
             return Ok(None);
         };
-        let count = d.size / 28;
+        let count = u64::from(d.size) / DEBUG_ENTRY_SIZE;
         if count == 0 {
             return Ok(None);
         }
-        if count > self.limits.max_debug_entries {
+        if count > u64::from(self.limits.max_debug_entries) {
             return Err(Error::Limit("debug directory entries above the cap"));
         }
-        let Some(off) = self.rva_to_file_offset(d.virtual_address, count * 28) else {
+        let Some(off) = u32::try_from(count * DEBUG_ENTRY_SIZE)
+            .ok()
+            .and_then(|len| self.rva_to_file_offset(d.virtual_address, len))
+        else {
             return Ok(None);
         };
         DebugDirectory::parse(self.buf, off, d.size, self.limits.max_debug_entries).map(Some)

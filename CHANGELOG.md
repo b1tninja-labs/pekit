@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `Image::debug_directory` returns `Ok(None)`, not `Error::Invalid`, for a directory that maps to no file bytes or holds
+  under 28 bytes (no whole entry). The entry cap is still checked first.
+
 ## 0.2.0 - 2026-12-21
 
 Changes since the published 0.1.0: the `debug` module. Breaking: `Limits` has a new field, `max_debug_entries`. `Image::parse` now reports overlapping sections and a bad certificate directory as violations instead of errors.
