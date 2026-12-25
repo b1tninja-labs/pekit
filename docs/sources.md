@@ -197,7 +197,8 @@ What the code reads, and the choices made where the documents are silent or conf
 - Caps (this crate's, owner D6): 96 sections; 4,096 certificate entries; 64 MiB certificate table; 64 KiB digest chunks.
 - Overlap rule (this crate's, neither document states it; changed 2026-12-13): a section raw range that overlaps the
   headers or another section is a reported `Violation` and each byte is hashed once; a certificate table that overlaps
-  the headers or a section's raw data makes `Image::parse` fail. See "Signed files outside the Windows directories".
+  the headers or a section's raw data made `Image::parse` fail (since 2026-12-21 it is reported and the table dropped;
+  a range that does not walk is reported as `CertificateTableMalformed`). See "Signed files outside the Windows directories".
 
 ## Real signed binaries (2026-12-04)
 
@@ -260,9 +261,10 @@ directory entry. A separate Python `hashlib` pass over the signed files was the 
 - Overlapping sections: 7 signed files that Windows accepts (6 `Valid`, 1 `UnknownError`) were refused by the overlap rule of
   the time: 5 UPX-packed files whose `UPX1` raw data starts inside `SizeOfHeaders`, and 2 NSIS uninstallers whose `.reloc`
   raw range lies inside `.rsrc`. All 7 signed digests reproduce when each byte is hashed once, which is now the rule.
-- 7 files that Windows reports `NotSigned` carry a stale or zeroed certificate directory entry (6 past the end of the file, 1
-  with an entry length below 8). They were refused by `Image::parse` at the time; since 2026-12-19 they are read and the
-  entry is reported as a violation (below, "A stale certificate directory entry").
+- 7 files that Windows reports `NotSigned` carry a stale or zeroed certificate directory entry; `Image::parse` refuses
+  them (6 past the end of the file, 1 with an entry length below 8). Since 2026-12-21 an entry past the end is reported
+  (`CertificateTableOutOfRange`); one inside the file that does not walk as a table was still refused until the
+  `CertificateTableMalformed` violation was added (below, "A stale certificate directory entry").
 - Algorithms of the primary signature: 31,317 SHA-256, 1,831 SHA-1, 1 MD5 (an Office file that also has a nested SHA-256
   signature). No SHA-384 or SHA-512 image digest anywhere, nested signatures included, so those stay unmeasured.
 - About 7,400 files carry nested signatures (inside the first blob, not as further table entries). Their digests matched in
@@ -399,3 +401,15 @@ at a table that does not walk, nor whether Windows treats a table overlapping a 
 7 `NotSigned` files above (the first two cases). Dropping rather than refusing is this crate's choice, made so the rest of the
 image can still be inspected and hashed; it is not a rule from either document. Whether a loader or verifier rejects a file
 with a stale entry is not established.
+
+## Stale certificate entries and matched files, re-run (2026-12-25)
+
+The 7 files refused for their certificate entry, at commit `9d22e91`: 6 now parse, `inspect` reports
+`CertificateTableOutOfRange` and `digest` reports `unsigned` with a warning (exit 4). The seventh is still refused
+(`certificate length below the 8-byte header`): its entry points inside the file at zero bytes, and a header whose
+length matches the entry sits 2048 bytes later and ends at end of file.
+
+`digest` over the 33,147 previously matched files, at commit `8cadf52`: 29,721 match (2 of them on a second run after
+out-of-memory or process-start failures), 3,426 no longer exist, none still present fails to match.
+
+Both were measured before `CertificateTableMalformed` was added; the seventh file has not been measured with it.

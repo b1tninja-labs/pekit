@@ -222,7 +222,13 @@ fn time_text(tag: u8, v: &[u8]) -> Option<String> {
         num(o + 6, 2),
         num(o + 8, 2),
     );
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 59 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match mo {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=12).contains(&mo) || !(1..=days).contains(&d) || h > 23 || mi > 59 || s > 59 {
         return None;
     }
     Some(format!("{year:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z"))
@@ -262,10 +268,14 @@ fn attributes<'a>(signer: &[(u8, &'a [u8])], set_tag: u8, depth: usize) -> Vec<A
 }
 
 fn signing_time_of(signer: &[(u8, &[u8])], depth: usize) -> Option<String> {
-    attributes(signer, EXPLICIT_0, depth)
+    // RFC 5652 section 11.3 allows one attribute with one value; anything else does not say which time is meant.
+    let mut found = attributes(signer, EXPLICIT_0, depth)
         .into_iter()
-        .find(|a| a.0 == SIGNING_TIME)
-        .and_then(|a| a.1.first().and_then(|v| time_text(v.0, v.1)))
+        .filter(|a| a.0 == SIGNING_TIME);
+    match (found.next(), found.next()) {
+        (Some((_, values)), None) if values.len() == 1 => time_text(values[0].0, values[0].1),
+        _ => None,
+    }
 }
 
 /// The time attributes of the first `SignerInfo` of `blob`. `None` when the blob does not have the shape of a
@@ -443,6 +453,30 @@ mod tests {
             (0x17, &[0xff; 13][..]),     // not ASCII
         ] {
             assert!(time_text(tag, v).is_none(), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_date_that_cannot_exist_is_not_a_time() {
+        for v in [&b"210230000000Z"[..], b"210229000000Z", b"210431000000Z"] {
+            assert!(time_text(0x17, v).is_none(), "{v:?}");
+        }
+        assert!(time_text(0x18, b"21000229000000Z").is_none());
+        assert!(time_text(0x17, b"240229000000Z").is_some());
+        assert!(time_text(0x17, b"000229000000Z").is_some()); // 2000 is a leap year
+    }
+
+    #[test]
+    fn an_ambiguous_signing_time_is_not_reported() {
+        // RFC 5652 section 11.3: exactly one attribute with exactly one value.
+        let a = t(0x17, b"210304050607Z");
+        let b = t(0x17, b"220304050607Z");
+        for attrs in [
+            [attr(&OID_TIME, &a), attr(&OID_TIME, &b)].concat(),
+            attr(&OID_TIME, &[a.clone(), b.clone()].concat()),
+        ] {
+            let got = signer_times(&blob(&signer(Some(attrs), None))).unwrap();
+            assert_eq!(got.signing_time, None);
         }
     }
 

@@ -15,7 +15,7 @@ from the Microsoft PE format document and the Authenticode specification before 
 ## Name (checked 2026-12-04)
 
 `pekit` is free on crates.io, PyPI and npm and in `D:\code`. `pekit` is taken on PyPI. Trademarks not checked.
-`publish = false` stays.
+Published on crates.io since 2026-12-05 (pekit and pekit-cli); only `pekit-allocprobe` keeps `publish = false`.
 
 ## Ladder
 

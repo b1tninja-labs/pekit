@@ -1,8 +1,9 @@
 # Publishing to crates.io
 
-Nothing here has been run. No crate is published, `publish = false` is still set in `Cargo.toml` and
-`pekit-cli/Cargo.toml`, and ROADMAP D1 (the name) and D5 (the licence question about the Authenticode document) are the
-owner's decisions. This page prepares the setup so that a release is a tag push.
+`pekit` and `pekit-cli` are published on crates.io (0.1.0 on 2026-12-05, 0.2.0 on 2026-12-21; see Status at the end). The
+sections between were written before that and are kept as the record of the setup; where they say a crate is not
+published or `publish = false` is still set on `pekit` or `pekit-cli`, that was true then and is not now. This page
+prepared the setup so that a release is a tag push.
 
 Source for the Trusted Publishing facts: the crates.io page <https://crates.io/docs/trusted-publishing>, as read by the
 `rdpkit` session on 2026-12-05 and recorded in its `docs/publishing.md`; this page was not re-read from crates.io. Re-read
@@ -28,7 +29,7 @@ publishes each by `--manifest-path`.
 
 ## Path dependencies that must become version dependencies (not changed yet)
 
-- `pekit-cli/Cargo.toml`: done, `pekit = { path = "..", version = "0.1.0" }` (the `path` is dropped from the packaged
+- `pekit-cli/Cargo.toml`: done, now `pekit = { path = "..", version = "0.2.0" }` (the `path` is dropped from the packaged
   copy, the version is what crates.io resolves). `cargo package` in `pekit-cli` cannot verify until `pekit` 0.1.0 is on
   crates.io (it tries to resolve `pekit` from the registry); only `cargo package --list` can be checked until then.
 - `pekit-allocprobe/Cargo.toml`: `pekit = { path = ".." }` is a dev-dependency of a crate that is never published, so it
@@ -99,3 +100,9 @@ still uses floating tags.
 The workflow has never run. The crates.io Trusted Publishing page was not re-read; whether the tag check, the two
 `--manifest-path` publishes and the second publish waiting for the index behave as intended is untested (if `pekit-cli`
 fails because the index lags, re-run that job).
+
+## Status
+
+`pekit` and `pekit-cli` are on crates.io at 0.1.0 (2026-12-05) and 0.2.0 (2026-12-21). `pekit-allocprobe` keeps
+`publish = false` and is never published. A published version cannot be replaced: a change that should be released needs a
+version bump first (both manifests, equal to the tag).

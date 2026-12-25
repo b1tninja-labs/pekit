@@ -82,28 +82,26 @@ impl Report {
     }
 }
 
-/// A certificate directory entry that led nowhere (`cert.stale`): the image was read without a table, so it is
-/// treated as unsigned, and the output says why instead of leaving it to look like a file that never had an entry.
-fn stale_directory_warnings(img: &dyn Subject) -> Vec<String> {
-    img.headers()
-        .violations()
-        .iter()
-        .filter(|v| {
-            matches!(
-                v,
-                Violation::CertificateTableOutOfRange
-                    | Violation::CertificateTableMalformed
-                    | Violation::CertificateTableOverlapsImage
-            )
-        })
-        .map(|v| {
-            format!("the certificate directory entry is stale ({v:?}); the image is treated as having no certificate table")
-        })
-        .collect()
+/// The violation by which `Image::parse` dropped a certificate directory entry, if it did. The image then has no
+/// certificate table, which on its own would read like a file that was never signed.
+pub fn ignored_certificate_entry(img: &dyn Subject) -> Option<Violation> {
+    img.headers().violations().iter().copied().find(|v| {
+        matches!(
+            v,
+            Violation::CertificateTableOutOfRange
+                | Violation::CertificateTableMalformed
+                | Violation::CertificateTableOverlapsImage
+        )
+    })
 }
 
 fn warnings(img: &dyn Subject) -> Vec<String> {
-    let mut w = stale_directory_warnings(img);
+    let mut w = Vec::new();
+    if let Some(v) = ignored_certificate_entry(img) {
+        w.push(format!(
+            "the certificate directory entry was ignored ({v:?}): the file may have been signed and then cut or altered"
+        ));
+    }
     let Some(t) = img.certificates() else {
         return w;
     };

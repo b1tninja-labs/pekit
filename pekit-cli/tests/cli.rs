@@ -254,7 +254,7 @@ fn a_stale_certificate_directory_entry_is_read_and_reported_not_refused() {
     assert_eq!(code, 4, "{out}");
     assert!(
         out.contains(
-            "warning: the certificate directory entry is stale (CertificateTableOutOfRange)"
+            "warning: the certificate directory entry was ignored (CertificateTableOutOfRange)"
         ),
         "{out}"
     );
@@ -266,21 +266,30 @@ fn survey_counts_a_stale_certificate_entry_as_unsigned() {
     let mut img = image(Some(&[0; 32]), 0x90);
     let size = u32::from_le_bytes(img[OPT + 148..OPT + 152].try_into().unwrap());
     put32(&mut img, OPT + 148, size + 0x1000); // runs past the end of the file
-    let dir = std::env::temp_dir().join(format!("pekit-cli-stale-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pekit-cli-stale-survey-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("stale.efi"), &img).unwrap();
+    // A table inside the file that does not walk: an entry length below its 8-byte header.
+    let mut bad = image(Some(&[0; 32]), 0x90);
+    let at = u32::from_le_bytes(bad[OPT + 144..OPT + 148].try_into().unwrap()) as usize;
+    put32(&mut bad, at, 7);
+    std::fs::write(dir.join("walk.efi"), &bad).unwrap();
     let (code, text, _) = run(&["survey", dir.to_str().unwrap()]);
     let (_, json, _) = run(&["survey", "--json", dir.to_str().unwrap()]);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains(", unsigned\n") && text.contains(", unsigned 1, error 0"),
+        text.contains(
+            ", unsigned, certificate directory entry ignored (CertificateTableOutOfRange)\n"
+        ) && text.contains(
+            ", unsigned, certificate directory entry ignored (CertificateTableMalformed)\n"
+        ) && text.contains(", unsigned 2, error 0"),
         "{text}"
     );
     assert!(
         json.contains("\"signed\": false")
             && json.contains("\"result\": \"unsigned\"")
-            && json.contains("\"unsigned\": 1"),
+            && json.contains("\"unsigned\": 2"),
         "{json}"
     );
 }
@@ -650,4 +659,40 @@ fn signing_time_and_counter_signatures_are_reported_and_never_change_the_result(
     for f in [good, bad] {
         let _ = std::fs::remove_file(f);
     }
+}
+
+/// A signed file cut short (a partial download) has a certificate directory entry past the end. It has no table to
+/// compare, but it must not read like a file that never had a signature.
+#[test]
+fn an_ignored_certificate_entry_is_flagged_by_digest_and_survey() {
+    let dir = std::env::temp_dir().join(format!("pekit-cli-stale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cut = image(Some(&[0; 32]), 0x90);
+    cut.truncate(cut.len() - 8);
+    let p = dir.join("cut.efi");
+    std::fs::write(&p, &cut).unwrap();
+    let digest = run(&["digest", p.to_str().unwrap()]);
+    let json = run(&["digest", "--json", p.to_str().unwrap()]);
+    let survey = run(&["survey", dir.to_str().unwrap()]);
+    let survey_json = run(&["survey", "--json", dir.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(digest.0, 4, "{}", digest.1);
+    assert!(
+        digest.1.contains("warning: ") && digest.1.contains("CertificateTableOutOfRange"),
+        "{}",
+        digest.1
+    );
+    assert!(json.1.contains("CertificateTableOutOfRange"), "{}", json.1);
+    assert!(
+        survey.1.contains("CertificateTableOutOfRange"),
+        "{}",
+        survey.1
+    );
+    assert!(
+        survey_json
+            .1
+            .contains("\"certificate_entry_ignored\": \"CertificateTableOutOfRange\""),
+        "{}",
+        survey_json.1
+    );
 }

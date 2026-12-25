@@ -73,7 +73,8 @@ pub enum Violation {
     /// unsigned files whose signature was stripped). [`Image::certificates`](crate::Image::certificates) returns
     /// no table and the digest excludes nothing for it. Reported by [`Image::parse`](crate::Image::parse).
     CertificateTableOutOfRange,
-    /// The certificate directory entry's range overlaps the headers or a section's raw data (`cert.placement`).
+    /// The certificate directory entry's range overlaps the headers or a section's raw data (`cert.placement`)
+    /// and walks as a table; a range that does not walk is [`Violation::CertificateTableMalformed`].
     /// Handled like [`Violation::CertificateTableOutOfRange`]: no table is returned.
     CertificateTableOverlapsImage,
 }
