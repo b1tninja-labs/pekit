@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A certificate table that is inside the file but does not walk (an entry under 8 bytes, or lengths that do not sum to the
+  directory size) is reported as `Violation::CertificateTableMalformed` instead of refusing the image. `pekit digest`
+  warns that the entry is stale and treats the file as unsigned.
 - `Image::debug_directory` returns `Ok(None)`, not `Error::Invalid`, for a directory that maps to no file bytes or holds
   under 28 bytes (no whole entry). The entry cap is still checked first.
 

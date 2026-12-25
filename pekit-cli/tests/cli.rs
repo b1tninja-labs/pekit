@@ -238,6 +238,30 @@ fn an_unsigned_image_has_nothing_to_compare() {
 }
 
 #[test]
+fn a_stale_certificate_directory_entry_is_read_and_reported_not_refused() {
+    let mut img = image(Some(&[0; 32]), 0x90);
+    let size = u32::from_le_bytes(img[OPT + 148..OPT + 152].try_into().unwrap());
+    put32(&mut img, OPT + 148, size + 0x1000); // runs past the end of the file
+    let p = file("stale.efi", &img);
+    let (code, out, _) = run(&["inspect", p.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("violation    CertificateTableOutOfRange")
+            && out.contains("certificate table: none"),
+        "{out}"
+    );
+    let (code, out, _) = run(&["digest", p.to_str().unwrap()]);
+    assert_eq!(code, 4, "{out}");
+    assert!(
+        out.contains(
+            "warning: the certificate directory entry is stale (CertificateTableOutOfRange)"
+        ),
+        "{out}"
+    );
+    let _ = std::fs::remove_file(p);
+}
+
+#[test]
 fn hostile_and_missing_input_is_an_error_not_a_panic() {
     let good = image(Some(&[0; 32]), 0x90);
     for n in [0, 1, 2, 0x3f, 0x40, 0x100, 0x1ff, 0x230, good.len() - 1] {

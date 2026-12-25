@@ -3,6 +3,7 @@
 
 use pekit::Image;
 use pekit::digest::Trailing;
+use pekit::header::Violation;
 
 use crate::json::{J, hex};
 use crate::{ber, md5::Md5, sha1::Sha1, sha256::Sha256, sha512::Sha512};
@@ -81,8 +82,28 @@ impl Report {
     }
 }
 
+/// A certificate directory entry that led nowhere (`cert.stale`): the image was read without a table, so it is
+/// treated as unsigned, and the output says why instead of leaving it to look like a file that never had an entry.
+fn stale_directory_warnings(img: &Image<'_>) -> Vec<String> {
+    img.headers()
+        .violations()
+        .iter()
+        .filter(|v| {
+            matches!(
+                v,
+                Violation::CertificateTableOutOfRange
+                    | Violation::CertificateTableMalformed
+                    | Violation::CertificateTableOverlapsImage
+            )
+        })
+        .map(|v| {
+            format!("the certificate directory entry is stale ({v:?}); the image is treated as having no certificate table")
+        })
+        .collect()
+}
+
 fn warnings(img: &Image<'_>) -> Vec<String> {
-    let mut w = Vec::new();
+    let mut w = stale_directory_warnings(img);
     let Some(t) = img.certificates() else {
         return w;
     };

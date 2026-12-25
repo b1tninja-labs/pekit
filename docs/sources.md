@@ -260,8 +260,9 @@ directory entry. A separate Python `hashlib` pass over the signed files was the 
 - Overlapping sections: 7 signed files that Windows accepts (6 `Valid`, 1 `UnknownError`) were refused by the overlap rule of
   the time: 5 UPX-packed files whose `UPX1` raw data starts inside `SizeOfHeaders`, and 2 NSIS uninstallers whose `.reloc`
   raw range lies inside `.rsrc`. All 7 signed digests reproduce when each byte is hashed once, which is now the rule.
-- 7 files that Windows reports `NotSigned` carry a stale or zeroed certificate directory entry; `Image::parse` refuses
-  them (6 past the end of the file, 1 with an entry length below 8). Open.
+- 7 files that Windows reports `NotSigned` carry a stale or zeroed certificate directory entry (6 past the end of the file, 1
+  with an entry length below 8). They were refused by `Image::parse` at the time; since 2026-12-19 they are read and the
+  entry is reported as a violation (below, "A stale certificate directory entry").
 - Algorithms of the primary signature: 31,317 SHA-256, 1,831 SHA-1, 1 MD5 (an Office file that also has a nested SHA-256
   signature). No SHA-384 or SHA-512 image digest anywhere, nested signatures included, so those stay unmeasured.
 - About 7,400 files carry nested signatures (inside the first blob, not as further table entries). Their digests matched in
@@ -372,3 +373,29 @@ not a sample; 1,808 unsigned files met on the way): all 600 matched. **0** had a
 (PKCS #9, all 86 with a readable counter-signature time), **514** had the Microsoft timestamp attribute. The signing-time
 path is therefore tested on synthetic blobs only (`ber::tests`, `cli::signing_time_and_counter_signatures_...`); no real file
 with that attribute has been measured.
+
+## A stale certificate directory entry (2026-12-19)
+
+"Stale" here means: the directory entry's Size is non-zero (a zero Size is "no table", whatever the offset says) but it does
+not lead to a table the crate can use. Three cases, each a `Violation` of `Image::parse` (the image is read, `certificates()`
+is `None`, the digest excludes only the CheckSum field and the entry itself, so no table bytes are dropped from it):
+
+- `CertificateTableOutOfRange`: offset plus Size is past the end of the buffer (P14: the offset is a file offset). Measured:
+  6 of the 7 `NotSigned` files above.
+- `CertificateTableMalformed`: the bytes are inside the file but do not walk: an entry `dwLength` below the 8-byte header, or
+  rounded entry lengths that do not sum to Size (P19, P21, P22; P22 itself calls this corrupt). Measured: 1 of the 7.
+- `CertificateTableOverlapsImage`: a well-formed table that overlaps the headers or a section's raw data (P18 places it after
+  the sections). Not seen in any real file measured; the digest has no exclusion rule for bytes that are also section data,
+  so the table is dropped rather than half-trusted.
+
+Stays an error: a table over `Limits::max_certificate_table` or `max_certificate_entries` (`Error::Limit`), because that cap
+protects the reader and says nothing about the format. Header and section-table failures are unchanged.
+
+Not stale, never reported: a table that is not last in the file, bytes after the table, a gap before it, a table offset that is
+not 8-aligned, an unknown `wRevision` or `wCertificateType` (C4 and P20 stay as recorded); an offset with Size zero.
+
+What the documents do not say: neither states what a consumer must do with a directory entry that points outside the file or
+at a table that does not walk, nor whether Windows treats a table overlapping a section as unsigned. The only evidence is the
+7 `NotSigned` files above (the first two cases). Dropping rather than refusing is this crate's choice, made so the rest of the
+image can still be inspected and hashed; it is not a rule from either document. Whether a loader or verifier rejects a file
+with a stale entry is not established.
