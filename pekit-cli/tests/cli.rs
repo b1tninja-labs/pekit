@@ -262,6 +262,30 @@ fn a_stale_certificate_directory_entry_is_read_and_reported_not_refused() {
 }
 
 #[test]
+fn survey_counts_a_stale_certificate_entry_as_unsigned() {
+    let mut img = image(Some(&[0; 32]), 0x90);
+    let size = u32::from_le_bytes(img[OPT + 148..OPT + 152].try_into().unwrap());
+    put32(&mut img, OPT + 148, size + 0x1000); // runs past the end of the file
+    let dir = std::env::temp_dir().join(format!("pekit-cli-stale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("stale.efi"), &img).unwrap();
+    let (code, text, _) = run(&["survey", dir.to_str().unwrap()]);
+    let (_, json, _) = run(&["survey", "--json", dir.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(", unsigned\n") && text.contains(", unsigned 1, error 0"),
+        "{text}"
+    );
+    assert!(
+        json.contains("\"signed\": false")
+            && json.contains("\"result\": \"unsigned\"")
+            && json.contains("\"unsigned\": 1"),
+        "{json}"
+    );
+}
+
+#[test]
 fn hostile_and_missing_input_is_an_error_not_a_panic() {
     let good = image(Some(&[0; 32]), 0x90);
     for n in [0, 1, 2, 0x3f, 0x40, 0x100, 0x1ff, 0x230, good.len() - 1] {

@@ -19,8 +19,11 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use crate::cert::CertificateTable;
 use crate::error::{Error, Result};
+use crate::header::Headers;
 use crate::image::Image;
+use crate::section::SectionTable;
 
 /// What to do with bytes after the last section and before (or without) the certificate table (C1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -76,6 +79,81 @@ fn push_around(out: &mut Vec<HashRange>, run: Range<u64>, table: &Range<u64>, ki
     push(out, table.end.max(run.start), run.end, kind);
 }
 
+/// The digest ranges of a file of `file_len` bytes, from its parsed structures (shared by [`Image`] and
+/// [`crate::layout::Layout`], which read the same rules from different amounts of the file).
+pub(crate) fn ranges(
+    headers: &Headers,
+    sections: &SectionTable,
+    certificates: Option<&CertificateTable<'_>>,
+    file_len: u64,
+    trailing: Trailing,
+) -> Result<Vec<HashRange>> {
+    let h = headers;
+    let headers_end = u64::from(h.size_of_headers());
+    let checksum = h.checksum_offset();
+    if checksum + 4 > headers_end {
+        return Err(Error::Invalid(
+            "SizeOfHeaders ends inside the `CheckSum` field",
+        ));
+    }
+    let mut out = Vec::with_capacity(sections.len() + 4);
+    push(&mut out, 0, checksum, RangeKind::HeaderBeforeChecksum);
+    match h.certificate_entry_offset() {
+        Some(entry) => {
+            if entry < checksum + 4 || entry + 8 > headers_end {
+                return Err(Error::Invalid(
+                    "certificate directory entry outside the hashed headers",
+                ));
+            }
+            push(
+                &mut out,
+                checksum + 4,
+                entry,
+                RangeKind::HeaderAfterChecksum,
+            );
+            push(
+                &mut out,
+                entry + 8,
+                headers_end,
+                RangeKind::HeaderAfterCertificateEntry,
+            );
+        }
+        None => push(
+            &mut out,
+            checksum + 4,
+            headers_end,
+            RangeKind::HeaderAfterChecksum,
+        ),
+    }
+    // Empty when there is no table, so `push_around` then keeps the whole run.
+    let table = certificates.map_or(u64::MAX..u64::MAX, |t| t.start()..t.end());
+    let mut last_end = headers_end;
+    let mut order: Vec<(usize, &crate::section::Section)> =
+        sections.sections().iter().enumerate().collect();
+    order.retain(|(_, s)| s.has_raw_data());
+    order.sort_by_key(|(_, s)| s.pointer_to_raw_data);
+    for (index, s) in order {
+        let r = s.checked_raw_range_in(file_len)?;
+        // Bytes between the end of the previous hashed region and this section are hashed
+        // (measured on signed Windows files, C6; the 2008 document does not say so).
+        push_around(&mut out, last_end..r.start, &table, RangeKind::Gap);
+        // Only what is not hashed yet: overlapping raw ranges put each byte in the digest once. The table
+        // never overlaps a section or the headers (`Image::parse`).
+        push(
+            &mut out,
+            r.start.max(last_end),
+            r.end,
+            RangeKind::Section(index),
+        );
+        last_end = last_end.max(r.end);
+    }
+    if trailing == Trailing::Hash {
+        // Everything after the last section except the table itself.
+        push_around(&mut out, last_end..file_len, &table, RangeKind::Trailing);
+    }
+    Ok(out)
+}
+
 impl Image<'_> {
     /// The byte ranges the Authenticode digest covers, in order. Empty ranges are omitted.
     ///
@@ -89,73 +167,13 @@ impl Image<'_> {
     /// [`Error::Invalid`] when `SizeOfHeaders` is too small to hold the `CheckSum` field or the
     /// certificate directory entry it must skip.
     pub fn hash_ranges(&self, trailing: Trailing) -> Result<Vec<HashRange>> {
-        let h = self.headers();
-        let headers_end = u64::from(h.size_of_headers());
-        let checksum = h.checksum_offset();
-        if checksum + 4 > headers_end {
-            return Err(Error::Invalid(
-                "SizeOfHeaders ends inside the `CheckSum` field",
-            ));
-        }
-        let mut out = Vec::with_capacity(self.sections().len() + 4);
-        push(&mut out, 0, checksum, RangeKind::HeaderBeforeChecksum);
-        match h.certificate_entry_offset() {
-            Some(entry) => {
-                if entry < checksum + 4 || entry + 8 > headers_end {
-                    return Err(Error::Invalid(
-                        "certificate directory entry outside the hashed headers",
-                    ));
-                }
-                push(
-                    &mut out,
-                    checksum + 4,
-                    entry,
-                    RangeKind::HeaderAfterChecksum,
-                );
-                push(
-                    &mut out,
-                    entry + 8,
-                    headers_end,
-                    RangeKind::HeaderAfterCertificateEntry,
-                );
-            }
-            None => push(
-                &mut out,
-                checksum + 4,
-                headers_end,
-                RangeKind::HeaderAfterChecksum,
-            ),
-        }
-        // Empty when there is no table, so `push_around` then keeps the whole run.
-        let table = self
-            .certificates()
-            .map_or(u64::MAX..u64::MAX, |t| t.start()..t.end());
-        let mut last_end = headers_end;
-        let mut order: Vec<(usize, &crate::section::Section)> =
-            self.sections().sections().iter().enumerate().collect();
-        order.retain(|(_, s)| s.has_raw_data());
-        order.sort_by_key(|(_, s)| s.pointer_to_raw_data);
-        for (index, s) in order {
-            let r = s.checked_raw_range(self.bytes().len())?;
-            // Bytes between the end of the previous hashed region and this section are hashed
-            // (measured on signed Windows files, C6; the 2008 document does not say so).
-            push_around(&mut out, last_end..r.start, &table, RangeKind::Gap);
-            // Only what is not hashed yet: overlapping raw ranges put each byte in the digest once. The table
-            // never overlaps a section or the headers (`Image::parse`).
-            push(
-                &mut out,
-                r.start.max(last_end),
-                r.end,
-                RangeKind::Section(index),
-            );
-            last_end = last_end.max(r.end);
-        }
-        if trailing == Trailing::Hash {
-            let file_end = self.bytes().len() as u64;
-            // Everything after the last section except the table itself.
-            push_around(&mut out, last_end..file_end, &table, RangeKind::Trailing);
-        }
-        Ok(out)
+        ranges(
+            self.headers(),
+            self.sections(),
+            self.certificates(),
+            self.bytes().len() as u64,
+            trailing,
+        )
     }
 
     /// Pass the digest input to `update` in order, in chunks of at most `Limits::digest_chunk`

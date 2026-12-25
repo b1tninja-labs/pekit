@@ -26,6 +26,9 @@ Changes since the published 0.1.0: the `debug` module. Breaking: `Limits` has a 
   synthetic images; no real SHA-384 or SHA-512 signed file has been measured).
 - `pekit digest` reports a match only when every PKCS #7 entry matches, checks the blob's tags and both content types (SignedData and SpcIndirectData), and lists
   what a match does not cover. A certificate table placed between sections is left out of the digest.
+- `pekit::layout::Layout`: the structure and the digest ranges of a file whose bytes are not all in memory (the head and
+  the certificate table are passed with the file's length), by the same checks and the same range code as `Image`.
+  `pekit inspect` and `pekit digest` use it to stream files between 512 MiB and 8 GiB.
 - Section raw ranges that overlap the headers or each other are reported as violations, not refused; the digest takes each
   byte once (UPX-packed and NSIS files signed for Windows do this).
 - A certificate directory entry that lies outside the file or overlaps the headers or a section (stale entries in unsigned

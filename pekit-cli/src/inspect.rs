@@ -2,9 +2,8 @@
 
 use std::fmt::Write;
 
-use pekit::Image;
-
 use crate::json::J;
+use crate::subject::Subject;
 
 /// The sixteen data directory names in the order the PE page lists them (docs/sources.md P13).
 const DIR_NAMES: [&str; 16] = [
@@ -39,7 +38,8 @@ fn section_name(s: &pekit::section::Section) -> String {
     o
 }
 
-pub fn json(img: &Image<'_>, file_len: usize) -> J {
+pub fn json(img: &dyn Subject) -> J {
+    let file_len = img.file_len();
     let h = img.headers();
     let dirs: Vec<J> = (0..h.directory_count())
         .filter_map(|i| h.directory(i).map(|d| (i, d)))
@@ -77,7 +77,7 @@ pub fn json(img: &Image<'_>, file_len: usize) -> J {
             ("file_offset", J::Num(t.start())),
             ("size", J::Num(u64::from(t.size()))),
             ("end", J::Num(t.end())),
-            ("at_end_of_file", J::Bool(t.is_at_end_of(file_len))),
+            ("at_end_of_file", J::Bool(t.end() == file_len)),
             (
                 "entries",
                 J::Arr(
@@ -99,7 +99,7 @@ pub fn json(img: &Image<'_>, file_len: usize) -> J {
         ])
     });
     J::Obj(vec![
-        ("file_size", J::Num(file_len as u64)),
+        ("file_size", J::Num(file_len)),
         ("machine", J::Num(u64::from(h.machine()))),
         ("machine_name", J::opt_s(h.machine_name())),
         ("pe32_plus", J::Bool(h.is_pe32_plus())),
@@ -141,7 +141,8 @@ pub fn json(img: &Image<'_>, file_len: usize) -> J {
     ])
 }
 
-pub fn text(img: &Image<'_>, file_len: usize) -> String {
+pub fn text(img: &dyn Subject) -> String {
+    let file_len = img.file_len();
     let h = img.headers();
     let mut o = String::new();
     let w = |o: &mut String, s: String| {

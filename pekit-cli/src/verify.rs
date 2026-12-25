@@ -1,11 +1,11 @@
 //! `pekit digest`: compute the Authenticode image digest and compare it with the digest recorded in the signature blob.
 //! This is a digest comparison only. The PKCS #7 signature, the signer and the certificate chain are NOT verified.
 
-use pekit::Image;
 use pekit::digest::Trailing;
 use pekit::header::Violation;
 
 use crate::json::{J, hex};
+use crate::subject::Subject;
 use crate::{ber, md5::Md5, sha1::Sha1, sha256::Sha256, sha512::Sha512};
 
 pub const NOTICE: &str = "digest comparison only: the PKCS #7 signature, the signer and the certificate chain are NOT verified";
@@ -84,7 +84,7 @@ impl Report {
 
 /// A certificate directory entry that led nowhere (`cert.stale`): the image was read without a table, so it is
 /// treated as unsigned, and the output says why instead of leaving it to look like a file that never had an entry.
-fn stale_directory_warnings(img: &Image<'_>) -> Vec<String> {
+fn stale_directory_warnings(img: &dyn Subject) -> Vec<String> {
     img.headers()
         .violations()
         .iter()
@@ -102,12 +102,12 @@ fn stale_directory_warnings(img: &Image<'_>) -> Vec<String> {
         .collect()
 }
 
-fn warnings(img: &Image<'_>) -> Vec<String> {
+fn warnings(img: &dyn Subject) -> Vec<String> {
     let mut w = stale_directory_warnings(img);
     let Some(t) = img.certificates() else {
         return w;
     };
-    if !t.is_at_end_of(img.bytes().len()) {
+    if t.end() != img.file_len() {
         w.push("the certificate table is not at the end of the file".to_string());
     }
     let pkcs = t.entries().iter().filter(|e| e.is_pkcs_signed_data());
@@ -130,35 +130,31 @@ fn warnings(img: &Image<'_>) -> Vec<String> {
     w
 }
 
-fn hashed_len(img: &Image<'_>, t: Trailing) -> Result<u64, String> {
-    let ranges = img.hash_ranges(t).map_err(|e| format!("{e:?}"))?;
+fn hashed_len(img: &dyn Subject, t: Trailing) -> Result<u64, String> {
+    let ranges = img.hash_ranges(t)?;
     Ok(ranges.iter().map(|r| r.range.end - r.range.start).sum())
 }
 
-fn sha256_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
+fn sha256_of(img: &dyn Subject, t: Trailing) -> Result<Vec<u8>, String> {
     let mut h = Sha256::new();
-    img.digest_update(t, |c| h.update(c))
-        .map_err(|e| format!("{e:?}"))?;
+    img.digest_update(t, &mut |c| h.update(c))?;
     Ok(h.finish().to_vec())
 }
 
-fn sha1_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
+fn sha1_of(img: &dyn Subject, t: Trailing) -> Result<Vec<u8>, String> {
     let mut h = Sha1::new();
-    img.digest_update(t, |c| h.update(c))
-        .map_err(|e| format!("{e:?}"))?;
+    img.digest_update(t, &mut |c| h.update(c))?;
     Ok(h.finish())
 }
 
-fn md5_of(img: &Image<'_>, t: Trailing) -> Result<Vec<u8>, String> {
+fn md5_of(img: &dyn Subject, t: Trailing) -> Result<Vec<u8>, String> {
     let mut h = Md5::new();
-    img.digest_update(t, |c| h.update(c))
-        .map_err(|e| format!("{e:?}"))?;
+    img.digest_update(t, &mut |c| h.update(c))?;
     Ok(h.finish())
 }
 
-fn sha512_of(img: &Image<'_>, t: Trailing, mut h: Sha512) -> Result<Vec<u8>, String> {
-    img.digest_update(t, |c| h.update(c))
-        .map_err(|e| format!("{e:?}"))?;
+fn sha512_of(img: &dyn Subject, t: Trailing, mut h: Sha512) -> Result<Vec<u8>, String> {
+    img.digest_update(t, &mut |c| h.update(c))?;
     Ok(h.finish())
 }
 
@@ -181,7 +177,7 @@ struct Compared {
 
 /// Compare the digest found in one `SignedData` (`found`, from `ber::signed_digest`) with the image digest.
 fn compare(
-    img: &Image<'_>,
+    img: &dyn Subject,
     trailing: Trailing,
     cache: &mut Cache,
     found: Option<(Vec<u8>, Vec<u8>)>,
@@ -250,7 +246,7 @@ fn compare(
     Ok(r)
 }
 
-pub fn run(img: &Image<'_>, trailing: Trailing) -> Result<Report, String> {
+pub fn run(img: &dyn Subject, trailing: Trailing) -> Result<Report, String> {
     let mut cache = Cache {
         sha256: sha256_of(img, trailing)?,
         sha1: None,

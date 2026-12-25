@@ -1,6 +1,7 @@
 //! `pekit`: inspect a PE file and compare its Authenticode digest, for one file or a directory, read-only.
 //!
-//! The library is sans-I/O; this binary does the I/O (it reads the whole file, up to [`MAX_FILE`] bytes) and supplies
+//! The library is sans-I/O; this binary does the I/O (it reads the whole file, up to [`MAX_FILE`] bytes; `inspect` and
+//! `digest` stream a larger one, see `stream.rs`) and supplies
 //! the hash functions (`sha256.rs`, `sha512.rs`, `sha1.rs`, no dependency). It extracts and hashes; it never verifies a
 //! signature.
 
@@ -20,6 +21,8 @@ mod md5;
 mod sha1;
 mod sha256;
 mod sha512;
+mod stream;
+mod subject;
 mod survey;
 mod verify;
 
@@ -31,7 +34,8 @@ use std::process::ExitCode;
 use pekit::digest::Trailing;
 use pekit::{Image, Limits};
 
-/// The largest file this tool reads into memory.
+/// The largest file this tool reads into memory; `inspect` and `digest` stream a larger one up to
+/// [`stream::MAX_STREAM_FILE`].
 const MAX_FILE: u64 = 512 << 20;
 
 const USAGE: &str = "pekit - inspect a PE file and compare its Authenticode digest (read-only)
@@ -130,14 +134,17 @@ fn run(args: &Args) -> Result<(String, u8), String> {
     if args.cmd == "survey" {
         return survey::run(&args.file, args.json);
     }
+    if let Some(done) = stream::run_with(args, MAX_FILE)? {
+        return Ok(done);
+    }
     let buf = read_file(&args.file)?;
     let img = Image::parse(&buf, &Limits::default())
         .map_err(|e| format!("{}: not a readable PE image ({e:?})", args.file.display()))?;
     if args.cmd == "inspect" {
         let out = if args.json {
-            inspect::json(&img, buf.len()).render()
+            inspect::json(&img).render()
         } else {
-            inspect::text(&img, buf.len())
+            inspect::text(&img)
         };
         return Ok((out, 0));
     }
