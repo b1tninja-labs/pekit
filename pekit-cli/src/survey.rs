@@ -50,6 +50,8 @@ struct Row {
     /// Distinct (algorithm, outcome) pairs, so a file with thousands of entries stays one short line.
     comparisons: Vec<Comparison>,
     error: Option<String>,
+    /// The violation by which the certificate directory entry was dropped, so "unsigned" is not the whole story.
+    ignored_entry: Option<String>,
     /// The file-level result of the comparison, when one ran.
     compared: Option<&'static str>,
 }
@@ -133,6 +135,7 @@ fn examine(dir: &Path, name: &OsString) -> Row {
         subsystem: h.subsystem(),
         subsystem_name: h.subsystem_name(),
     });
+    row.ignored_entry = verify::ignored_certificate_entry(&img).map(|v| format!("{v:?}"));
     match verify::run(&img, Trailing::Hash) {
         Ok(report) => {
             row.compared = Some(report.result());
@@ -226,6 +229,10 @@ impl Survey {
                     ),
                 ),
                 ("result", J::s(r.result())),
+                (
+                    "certificate_entry_ignored",
+                    J::opt_s(r.ignored_entry.as_deref()),
+                ),
                 ("error", J::opt_s(r.error.as_deref())),
             ])
         });
@@ -280,6 +287,9 @@ impl Survey {
                 if c.entries > 1 {
                     o.push_str(&format!(" x{}", c.entries));
                 }
+            }
+            if let Some(v) = &r.ignored_entry {
+                o.push_str(&format!(", certificate directory entry ignored ({v})"));
             }
             if let Some(e) = &r.error {
                 o.push_str(&format!(" error: {}", clean(e)));

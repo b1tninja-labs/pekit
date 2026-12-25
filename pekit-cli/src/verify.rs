@@ -3,6 +3,7 @@
 
 use pekit::Image;
 use pekit::digest::Trailing;
+use pekit::header::Violation;
 
 use crate::json::{J, hex};
 use crate::{ber, md5::Md5, sha1::Sha1, sha256::Sha256, sha512::Sha512};
@@ -81,8 +82,24 @@ impl Report {
     }
 }
 
+/// The violation by which `Image::parse` dropped a certificate directory entry, if it did. The image then has no
+/// certificate table, which on its own would read like a file that was never signed.
+pub fn ignored_certificate_entry(img: &Image<'_>) -> Option<Violation> {
+    img.headers().violations().iter().copied().find(|v| {
+        matches!(
+            v,
+            Violation::CertificateTableOutOfRange | Violation::CertificateTableOverlapsImage
+        )
+    })
+}
+
 fn warnings(img: &Image<'_>) -> Vec<String> {
     let mut w = Vec::new();
+    if let Some(v) = ignored_certificate_entry(img) {
+        w.push(format!(
+            "the certificate directory entry was ignored ({v:?}): the file may have been signed and then cut or altered"
+        ));
+    }
     let Some(t) = img.certificates() else {
         return w;
     };

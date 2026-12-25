@@ -4,6 +4,8 @@
 
 - `Image::debug_directory` returns `Ok(None)`, not `Error::Invalid`, for a directory that maps to no file bytes or holds
   under 28 bytes (no whole entry). The entry cap is still checked first.
+- `pekit`: `digest` and `survey` flag an ignored certificate directory entry; a signing time that cannot exist (30
+  February) or is given more than once is not reported.
 
 ## 0.2.0 - 2026-12-21
 
@@ -27,7 +29,9 @@ Changes since the published 0.1.0: the `debug` module. Breaking: `Limits` has a 
   byte once (UPX-packed and NSIS files signed for Windows do this).
 - A certificate directory entry that lies outside the file or overlaps the headers or a section (stale entries in unsigned
   files) is reported as a violation (`CertificateTableOutOfRange`, `CertificateTableOverlapsImage`), not refused; the image
-  has no certificate table and the digest excludes nothing for it. `pekit inspect` lists the violation.
+  has no certificate table and the digest excludes nothing for it. An entry inside the file must still walk as a table,
+  or the image is refused. `pekit inspect` lists the violation; `digest` warns and `survey` notes it
+  (`certificate_entry_ignored`), since such a file is otherwise reported as unsigned.
 - `pekit digest` also compares the signatures nested in an entry (unsigned attribute 1.3.6.1.4.1.311.2.4.1 of the first
   `SignerInfo`; at most 8, two levels) and MD5 digests (RFC 1321 vectors). A nested mismatch makes the file a mismatch; an
   unreadable nested signature never downgrades a primary match. `survey` counts nested comparisons apart.

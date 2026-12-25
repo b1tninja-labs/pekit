@@ -603,3 +603,39 @@ fn signing_time_and_counter_signatures_are_reported_and_never_change_the_result(
         let _ = std::fs::remove_file(f);
     }
 }
+
+/// A signed file cut short (a partial download) has a certificate directory entry past the end. It has no table to
+/// compare, but it must not read like a file that never had a signature.
+#[test]
+fn an_ignored_certificate_entry_is_flagged_by_digest_and_survey() {
+    let dir = std::env::temp_dir().join(format!("pekit-cli-stale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cut = image(Some(&[0; 32]), 0x90);
+    cut.truncate(cut.len() - 8);
+    let p = dir.join("cut.efi");
+    std::fs::write(&p, &cut).unwrap();
+    let digest = run(&["digest", p.to_str().unwrap()]);
+    let json = run(&["digest", "--json", p.to_str().unwrap()]);
+    let survey = run(&["survey", dir.to_str().unwrap()]);
+    let survey_json = run(&["survey", "--json", dir.to_str().unwrap()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(digest.0, 4, "{}", digest.1);
+    assert!(
+        digest.1.contains("warning: ") && digest.1.contains("CertificateTableOutOfRange"),
+        "{}",
+        digest.1
+    );
+    assert!(json.1.contains("CertificateTableOutOfRange"), "{}", json.1);
+    assert!(
+        survey.1.contains("CertificateTableOutOfRange"),
+        "{}",
+        survey.1
+    );
+    assert!(
+        survey_json
+            .1
+            .contains("\"certificate_entry_ignored\": \"CertificateTableOutOfRange\""),
+        "{}",
+        survey_json.1
+    );
+}
