@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-25
+
 - A certificate table that is inside the file but does not walk (an entry under 8 bytes, or lengths that do not sum to the
   directory size) is reported as `Violation::CertificateTableMalformed` instead of refusing the image. `pekit digest`
   warns that the entry was ignored and treats the file as unsigned.
