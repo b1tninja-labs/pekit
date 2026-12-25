@@ -9,6 +9,9 @@
   under 28 bytes (no whole entry). The entry cap is still checked first.
 - `pekit`: `digest` and `survey` flag an ignored certificate directory entry; a signing time that cannot exist (30
   February) or is given more than once is not reported.
+- `pekit::layout::Layout`: the structure and the digest ranges of a file whose bytes are not all in memory (the head and
+  the certificate table are passed with the file's length), by the same checks and the same range code as `Image`.
+  `pekit inspect` and `pekit digest` use it to stream files between 512 MiB and 8 GiB.
 
 ## 0.2.0 - 2026-12-21
 
@@ -28,15 +31,12 @@ Changes since the published 0.1.0: the `debug` module. Breaking: `Limits` has a 
   synthetic images; no real SHA-384 or SHA-512 signed file has been measured).
 - `pekit digest` reports a match only when every PKCS #7 entry matches, checks the blob's tags and both content types (SignedData and SpcIndirectData), and lists
   what a match does not cover. A certificate table placed between sections is left out of the digest.
-- `pekit::layout::Layout`: the structure and the digest ranges of a file whose bytes are not all in memory (the head and
-  the certificate table are passed with the file's length), by the same checks and the same range code as `Image`.
-  `pekit inspect` and `pekit digest` use it to stream files between 512 MiB and 8 GiB.
 - Section raw ranges that overlap the headers or each other are reported as violations, not refused; the digest takes each
   byte once (UPX-packed and NSIS files signed for Windows do this).
 - A certificate directory entry that lies outside the file or overlaps the headers or a section (stale entries in unsigned
   files) is reported as a violation (`CertificateTableOutOfRange`, `CertificateTableOverlapsImage`), not refused; the image
-  has no certificate table and the digest excludes nothing for it. An entry inside the file that does not walk as a
-  table is reported as `CertificateTableMalformed` (above). `pekit inspect` lists the violation; `digest` warns and `survey` notes it
+  has no certificate table and the digest excludes nothing for it. An entry inside the file must still walk as a table,
+  or the image is refused. `pekit inspect` lists the violation; `digest` warns and `survey` notes it
   (`certificate_entry_ignored`), since such a file is otherwise reported as unsigned.
 - `pekit digest` also compares the signatures nested in an entry (unsigned attribute 1.3.6.1.4.1.311.2.4.1 of the first
   `SignerInfo`; at most 8, two levels) and MD5 digests (RFC 1321 vectors). A nested mismatch makes the file a mismatch; an
