@@ -375,3 +375,13 @@ not a sample; 1,808 unsigned files met on the way): all 600 matched. **0** had a
 (PKCS #9, all 86 with a readable counter-signature time), **514** had the Microsoft timestamp attribute. The signing-time
 path is therefore tested on synthetic blobs only (`ber::tests`, `cli::signing_time_and_counter_signatures_...`); no real file
 with that attribute has been measured.
+
+## Stale certificate entries and matched files, re-run (2026-12-25)
+
+The 7 files refused for their certificate entry, at commit `9d22e91`: 6 now parse, `inspect` reports
+`CertificateTableOutOfRange` and `digest` reports `unsigned` with a warning (exit 4). The seventh is still refused
+(`certificate length below the 8-byte header`): its entry points inside the file at zero bytes, and a header whose
+length matches the entry sits 2048 bytes later and ends at end of file.
+
+`digest` over the 33,147 previously matched files, at commit `8cadf52`: 29,721 match (2 of them on a second run after
+out-of-memory or process-start failures), 3,426 no longer exist, none still present fails to match.
