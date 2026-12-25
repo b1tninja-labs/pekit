@@ -800,12 +800,15 @@ fn a_stale_entry_leaves_the_digest_with_only_the_entry_and_checksum_excluded() {
     let s0 = sec(1, 0x20);
     let mut stale_buf = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
     let len = u32::try_from(stale_buf.len()).unwrap();
-    point_cert_entry(&mut stale_buf, len, 16); // starts at the end of the file
     let plain = build(&[(0x200, 0x20, &s0)], &[], Some(&cert16()));
-    let d_stale = digest(&stale_buf, Trailing::Hash);
     let d_plain = digest(&plain, Trailing::Hash);
-    assert_eq!(d_stale.len(), d_plain.len() + 16);
-    assert!(d_stale.ends_with(&cert16()));
+    // A range that starts at the end of the file, and one that starts inside the real table and runs past the end.
+    for at in [len, len - 8] {
+        point_cert_entry(&mut stale_buf, at, 16);
+        let d_stale = digest(&stale_buf, Trailing::Hash);
+        assert_eq!(d_stale.len(), d_plain.len() + 16, "{at:#x}");
+        assert!(d_stale.ends_with(&cert16()), "{at:#x}");
+    }
 }
 
 #[test]
