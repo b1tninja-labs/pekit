@@ -104,7 +104,7 @@ directories, 4,096 certificate entries); a blob is searched by a BER reader capp
 ## Owner decisions
 
 - **D1, the name.** `PLAN.md` records `pekit` as free on crates.io, PyPI and npm and in `D:\code` on 2026-12-04;
-  trademarks were not checked. `publish = false` stays.
+  trademarks were not checked. Published on crates.io (pekit and pekit-cli, 0.1.0 and 0.2.0); only `pekit-allocprobe` keeps `publish = false`.
 - **D2, who consumes it.** The PE table walk and the image hash are `pkgtrust` R209 and R211 today (Python, R209 `[ok]`,
   R211 open); the container is `signeddata`. Recommendation: `pkgtrust` keeps the inventory and the policy, calls
   `pekit` (as a child process or binding, a later question) for the byte work, and `pekit` never parses PKCS #7.

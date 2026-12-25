@@ -9,7 +9,7 @@
 
 Changes since the published 0.1.0: the `debug` module. Breaking: `Limits` has a new field, `max_debug_entries`. `Image::parse` now reports overlapping sections and a bad certificate directory as violations instead of errors.
 
-## 0.1.0 (unreleased, initial MVP)
+## 0.1.0 - 2026-12-05 (initial MVP)
 
 - Headers (DOS, PE signature, COFF, PE32 and PE32+ optional header), the section table and the data directories, with
   hostile-input caps in `Limits`.
@@ -18,7 +18,7 @@ Changes since the published 0.1.0: the `debug` module. Breaking: `Limits` has a 
   is the caller's. Reproduces the signed digest of 2,208 signed Windows files and a Server 2025 boot manager.
 - `Headers::time_date_stamp()`, `SectionTable`/`Image::rva_to_file_offset` (RVA to file offset, bounded) and the debug directory (`Image::debug_directory`, `debug` module: 28-byte entries, `IMAGE_DEBUG_TYPE_*` constants, `Limits::max_debug_entries`). The data an entry points at is not parsed.
 - Subsystem and machine names for `.efi` applications.
-- Companion crates in the repository, not published: `pekit-allocprobe` (counting-allocator proof) and `pekit-cli` (the `pekit` command: `inspect`, `digest` and `survey` over one directory, text or JSON).
+- Companion crates in the repository: `pekit-allocprobe` (counting-allocator proof, never published) and `pekit-cli` (published separately; the `pekit` command: `inspect`, `digest` and `survey` over one directory, text or JSON).
 - `pekit digest` also compares SHA-384 and SHA-512 signature digests (std-only code, tested against the FIPS 180 vectors and
   synthetic images; no real SHA-384 or SHA-512 signed file has been measured).
 - `pekit digest` reports a match only when every PKCS #7 entry matches, checks the blob's tags and both content types (SignedData and SpcIndirectData), and lists

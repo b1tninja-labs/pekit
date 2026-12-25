@@ -1,7 +1,7 @@
 name: release
 # Publishes to crates.io with Trusted Publishing (OIDC): no API token is stored in this repository.
 # It runs only when a version tag is pushed, and only after the same checks as `ci` pass.
-# See docs/publishing.md for the one-time setup on crates.io and GitHub. While `publish = false` is set in a
+# See docs/publishing.md for the one-time setup on crates.io and GitHub. If `publish = false` is set in a
 # crate's Cargo.toml, `cargo publish` refuses that crate, which is the intended safety.
 # Publishable: pekit (root), then pekit-cli. pekit-allocprobe holds the one `unsafe` impl (a counting allocator) and
 # stays `publish = false` permanently; it is verified here but never published.
